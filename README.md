@@ -1,3 +1,5 @@
+![Notifuse for Twenty](.github/cover.png)
+
 # Notifuse for Twenty
 
 [![CI](https://github.com/Notifuse/twenty_app/actions/workflows/ci.yml/badge.svg)](https://github.com/Notifuse/twenty_app/actions/workflows/ci.yml)
