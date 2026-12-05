@@ -34,6 +34,8 @@ export default defineConfig({
         'src/logic-functions/*.worker.ts',
         'src/logic-functions/*.cron.ts',
         'src/logic-functions/health-check.ts',
+        'src/logic-functions/send-email.route.ts',
+        'src/logic-functions/subscribe-to-list.ts',
         'src/sync/runtime.ts',
         'src/notifuse/types.ts',
       ],
