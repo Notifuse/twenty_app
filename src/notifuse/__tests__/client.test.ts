@@ -1,0 +1,226 @@
+import { describe, expect, it, vi } from 'vitest';
+
+import {
+  BULK_IMPORT_CHUNK_SIZE,
+  NotifuseApiError,
+  NotifuseClient,
+  projectMessageSummary,
+} from 'src/notifuse/client';
+
+const CONFIG = {
+  apiUrl: 'https://acme.notifuse.cloud',
+  consoleUrl: 'https://acme.notifuse.cloud',
+  workspaceId: 'acme',
+  apiKey: 'nf_secret_test_key',
+};
+
+const jsonResponse = (
+  body: unknown,
+  status = 200,
+  headers: Record<string, string> = {},
+) =>
+  new globalThis.Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json', ...headers },
+  });
+
+describe('NotifuseClient', () => {
+  it('enforces redirect: error and sends bearer token', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ lists: null }));
+    const client = new NotifuseClient(CONFIG, { fetch: fetchMock });
+
+    const lists = await client.listLists(true);
+    expect(lists).toEqual([]);
+    expect(fetchMock).toHaveBeenCalledOnce();
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('https://acme.notifuse.cloud/api/lists.list?workspace_id=acme&with_counts=true');
+    expect(init.redirect).toBe('error');
+    expect((init.headers as Record<string, string>).Authorization).toBe(
+      'Bearer nf_secret_test_key',
+    );
+  });
+
+  it('short-circuits empty importContacts and chunks by 500 with subchunk isolation on full-chunk failure', async () => {
+    const fetchMock = vi.fn().mockImplementation(async (_url: string, init: RequestInit) => {
+      const payload = JSON.parse(String(init.body)) as {
+        contacts: Array<{ email: string }>;
+      };
+      const hasBad = payload.contacts.some((c) => c.email === 'bad@acme.com');
+      if (hasBad) {
+        return jsonResponse({
+          operations: payload.contacts.map((c) => ({
+            email: c.email,
+            action: 'error',
+            error: 'value too long',
+          })),
+        });
+      }
+      return jsonResponse({
+        operations: payload.contacts.map((c) => ({
+          email: c.email,
+          action: 'create',
+        })),
+      });
+    });
+
+    const client = new NotifuseClient(CONFIG, { fetch: fetchMock });
+
+    expect(await client.importContacts([])).toEqual({
+      created: 0,
+      updated: 0,
+      failed: 0,
+      operations: [],
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    const contacts = Array.from({ length: BULK_IMPORT_CHUNK_SIZE + 2 }, (_, idx) => ({
+      email: idx === 10 ? 'bad@acme.com' : `user${idx}@acme.com`,
+    }));
+
+    const summary = await client.importContacts(contacts);
+    expect(summary.created).toBe(BULK_IMPORT_CHUNK_SIZE + 1);
+    expect(summary.failed).toBe(1);
+    expect(summary.operations.find((o) => o.email === 'bad@acme.com')?.action).toBe('error');
+  });
+
+  it('distinguishes contact 404 from workspace 404 on getContactByEmail and deleteContact', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ error: 'Contact not found' }, 404))
+      .mockResolvedValueOnce(jsonResponse({ error: 'Workspace not found' }, 404))
+      .mockResolvedValueOnce(jsonResponse({ error: 'Contact not found' }, 404))
+      .mockResolvedValueOnce(jsonResponse({ error: 'Workspace not found' }, 404));
+
+    const client = new NotifuseClient(CONFIG, { fetch: fetchMock });
+
+    expect(await client.getContactByEmail('missing@acme.com')).toBeNull();
+    await expect(client.getContactByEmail('x@acme.com')).rejects.toMatchObject({
+      status: 404,
+      message: 'Workspace not found',
+    });
+
+    expect(await client.deleteContact('missing@acme.com')).toEqual({
+      deleted: false,
+      notFound: true,
+    });
+    await expect(client.deleteContact('x@acme.com')).rejects.toMatchObject({
+      status: 404,
+      message: 'Workspace not found',
+    });
+  });
+
+  it('maps removeContact canonical 404 to skipped and updateStatus 404/409 properly', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ error: 'contact list not found' }, 404))
+      .mockResolvedValueOnce(jsonResponse({ error: 'Contact list not found' }, 404))
+      .mockResolvedValueOnce(
+        jsonResponse({ error: 'Cannot transition bounced contact', status: 'bounced' }, 409),
+      );
+
+    const client = new NotifuseClient(CONFIG, { fetch: fetchMock });
+
+    expect(await client.removeContactFromList('a@acme.com', 'news')).toEqual({
+      status: 'skipped',
+    });
+    expect(await client.updateContactListStatus('a@acme.com', 'news', 'unsubscribed')).toEqual({
+      success: true,
+      found: false,
+    });
+    expect(await client.updateContactListStatus('a@acme.com', 'news', 'unsubscribed')).toEqual({
+      success: true,
+      found: true,
+      conflict: true,
+    });
+  });
+
+  it('parses structured 402/403 errors and retries 429 honoring Retry-After without leaking API key', async () => {
+    const sleepMock = vi.fn().mockResolvedValue(undefined);
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        jsonResponse({ error: 'Rate limit exceeded' }, 429, { 'retry-after': '2' }),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse(
+          { error: 'Forbidden', resource: 'message_history', permission: 'read' },
+          403,
+        ),
+      );
+
+    const client = new NotifuseClient(CONFIG, {
+      fetch: fetchMock,
+      sleep: sleepMock,
+    });
+
+    let caught: unknown;
+    try {
+      await client.listContactMessages('a@acme.com');
+    } catch (err) {
+      caught = err;
+    }
+
+    expect(sleepMock).toHaveBeenCalledWith(2000);
+    expect(caught).toBeInstanceOf(NotifuseApiError);
+    const apiErr = caught as NotifuseApiError;
+    expect(apiErr.status).toBe(403);
+    expect(apiErr.resource).toBe('message_history');
+    expect(apiErr.permission).toBe('read');
+    expect(apiErr.message).not.toContain('nf_secret_test_key');
+  });
+
+  it('projects messages stripping message_data and prioritizing statuses', () => {
+    const projected = projectMessageSummary({
+      id: 'm1',
+      template_id: 'tpl_1',
+      broadcast_id: 'bc_1',
+      channel_options: { subject: 'Welcome!' },
+      sent_at: '2026-12-01T10:00:00Z',
+      delivered_at: '2026-12-01T10:00:02Z',
+      opened_at: '2026-12-01T10:05:00Z',
+      unsubscribed_at: '2026-12-01T10:06:00Z',
+    });
+    expect(projected).toEqual({
+      id: 'm1',
+      subject: 'Welcome!',
+      templateId: 'tpl_1',
+      titleSource: 'message_subject',
+      origin: 'broadcast',
+      status: 'unsubscribed',
+      sentAt: '2026-12-01T10:00:00Z',
+    });
+  });
+
+  it('reads custom_field_labels from workspaces.get and returns empty map on 403', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        jsonResponse({
+          workspace: {
+            id: 'acme',
+            settings: {
+              custom_field_labels: {
+                custom_string_1: '  Plan Tier  ',
+                custom_json_1: 'Twenty CRM',
+                custom_number_1: '   ',
+              },
+            },
+          },
+        }),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({ error: 'Forbidden' }, 403),
+      );
+
+    const client = new NotifuseClient(CONFIG, { fetch: fetchMock });
+    const labels = await client.getCustomFieldLabels();
+    expect(labels).toEqual({
+      custom_string_1: 'Plan Tier',
+      custom_json_1: 'Twenty CRM',
+    });
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain('/api/workspaces.get?id=acme');
+
+    const denied = await client.getCustomFieldLabels();
+    expect(denied).toEqual({});
+  });
+});
