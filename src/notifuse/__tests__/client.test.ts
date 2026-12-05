@@ -223,4 +223,175 @@ describe('NotifuseClient', () => {
     const denied = await client.getCustomFieldLabels();
     expect(denied).toEqual({});
   });
+
+  it('tests connection, reads default language, template versions, and compiles previews', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ lists: [{ id: 'l1' }, { id: 'l2' }] }))
+      .mockResolvedValueOnce(
+        jsonResponse({ workspace: { settings: { default_language: ' fr ' } } }),
+      )
+      .mockResolvedValueOnce(jsonResponse({ error: 'Forbidden' }, 403))
+      .mockResolvedValueOnce(jsonResponse({ template: { id: 'tpl1', version: 2 } }))
+      .mockResolvedValueOnce(jsonResponse({ error: 'Not found' }, 404))
+      .mockResolvedValueOnce(jsonResponse({ html: '<p>Hi</p>', text: 'Hi' }));
+
+    const client = new NotifuseClient(CONFIG, { fetch: fetchMock });
+
+    expect(await client.testConnection()).toEqual({ listsCount: 2 });
+    expect(await client.getWorkspaceDefaultLanguage()).toBe('fr');
+    expect(await client.getWorkspaceDefaultLanguage()).toBe('');
+
+    expect(await client.getTemplateVersion('   ')).toBeNull();
+    expect(await client.getTemplateVersion('tpl1', 2)).toEqual({
+      id: 'tpl1',
+      version: 2,
+    });
+    expect(String(fetchMock.mock.calls[3]?.[0])).toContain('id=tpl1&version=2');
+    expect(await client.getTemplateVersion('missing')).toBeNull();
+
+    const compiled = await client.compileTemplatePreview({
+      workspace_id: 'acme',
+      message_id: 'msg-1',
+      subject: 'Hello',
+      tracking_settings: {
+        enable_tracking: false,
+        workspace_id: 'acme',
+        message_id: 'msg-1',
+      },
+    });
+    expect(compiled).toEqual({ html: '<p>Hi</p>', text: 'Hi' });
+  });
+
+  it('gets lists, retries private list creation on ID collisions, and fetches contact list membership', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        jsonResponse({ list: { id: 'news', name: 'News', is_double_optin: false } }),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({ error: 'Already exists', code: 'list_id_exists' }, 400),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({
+          list: {
+            id: 'vipclientsabcd',
+            name: 'VIP Clients',
+            is_public: false,
+            is_double_optin: false,
+          },
+        }),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({
+          contact_list: { email: 'a@acme.com', list_id: 'news', status: 'active' },
+        }),
+      )
+      .mockResolvedValueOnce(jsonResponse({ error: 'Not found' }, 404));
+
+    const client = new NotifuseClient(CONFIG, { fetch: fetchMock });
+
+    expect(await client.getList('news')).toMatchObject({ id: 'news' });
+
+    const created = await client.createPrivateListFromName({
+      name: 'VIP Clients',
+      description: 'Private segment',
+      randomSuffix: () => 'abcd',
+    });
+    expect(created.id).toBe('vipclientsabcd');
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+
+    expect(await client.getContactListByIds('A@acme.com', 'news')).toMatchObject({
+      status: 'active',
+    });
+    expect(await client.getContactListByIds('missing@acme.com', 'news')).toBeNull();
+  });
+
+  it('handles messages paging, visits, transactional sends, custom events, and broadcasts', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        jsonResponse(
+          {
+            messages: [{ id: 'msg-1', contact_email: 'a@acme.com' }],
+            next_cursor: 'cur-2',
+            has_more: true,
+          },
+          200,
+          { date: 'Sat, 05 Dec 2026 12:00:00 GMT' },
+        ),
+      )
+      .mockResolvedValueOnce(new globalThis.Response('not-json', { status: 200 }))
+      .mockResolvedValueOnce(
+        jsonResponse({ messages: [{ id: 'msg-9', contact_email: 'a@acme.com' }] }),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({ summary: { total_sessions: 3 }, sessions: [{ id: 's1' }] }),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({
+          notifications: [
+            { id: 'welcome', name: 'Welcome', channels: { email: true } },
+            { id: 'sms_only', name: 'SMS', channels: {} },
+          ],
+          total: 2,
+        }),
+      )
+      .mockResolvedValueOnce(jsonResponse({ message_id: 'tx-1', success: true }))
+      .mockResolvedValueOnce(jsonResponse({ event: { id: 'ev-1', event_name: 'deal_won' } }))
+      .mockResolvedValueOnce(
+        jsonResponse({ broadcasts: [{ id: 'bc-1', name: 'Dec' }], total_count: 1 }),
+      )
+      .mockResolvedValueOnce(jsonResponse({ stats: { total_sent: 42 } }));
+
+    const client = new NotifuseClient(CONFIG, { fetch: fetchMock });
+
+    const page = await client.listMessagesPage({ isSent: true, limit: 50 });
+    expect(page).toEqual({
+      messages: [{ id: 'msg-1', contact_email: 'a@acme.com' }],
+      nextCursor: 'cur-2',
+      hasMore: true,
+      serverDate: '2026-12-05T12:00:00.000Z',
+    });
+
+    await expect(client.listMessagesPage()).rejects.toMatchObject({ status: 502 });
+    expect(await client.getMessageById('  ')).toBeNull();
+    expect(await client.getMessageById('msg-9')).toMatchObject({ id: 'msg-9' });
+
+    expect(await client.getContactVisits('a@acme.com', 5)).toMatchObject({
+      sessions: [{ id: 's1' }],
+    });
+
+    expect(await client.listTransactional()).toEqual([
+      { id: 'welcome', name: 'Welcome', channels: { email: true } },
+    ]);
+
+    expect(
+      await client.sendTransactional({
+        notificationId: 'welcome',
+        externalId: 'ext-1',
+        email: 'A@Acme.com',
+        data: { plan: 'pro' },
+      }),
+    ).toEqual({ messageId: 'tx-1', success: true });
+
+    expect(
+      await client.upsertCustomEvent({
+        email: 'A@Acme.com',
+        eventName: 'deal_won',
+        externalId: 'ev-ext-1',
+        occurredAt: '2026-12-05T12:00:00Z',
+        properties: { amount: 500 },
+        goalName: 'Closed Won',
+        goalType: 'purchase',
+        goalValue: 500,
+      }),
+    ).toEqual({ id: 'ev-1', event_name: 'deal_won' });
+
+    expect(await client.listBroadcasts(10, ['processed'])).toEqual({
+      broadcasts: [{ id: 'bc-1', name: 'Dec' }],
+      totalCount: 1,
+    });
+    expect(await client.getBroadcastStats('bc-1')).toEqual({ total_sent: 42 });
+  });
 });

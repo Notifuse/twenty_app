@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { HttpRouteError } from 'src/auth/authorize';
 import { handleContactOverviewRoute } from 'src/logic-functions/contact-overview.route';
+import { handleCreateListRoute } from 'src/logic-functions/create-list.route';
 import {
   handleListMembershipRoute,
   handleListMembershipWorker,
@@ -12,9 +13,12 @@ import { handleListsRoute } from 'src/logic-functions/lists.route';
 import { handleOverviewRoute } from 'src/logic-functions/overview.route';
 import { sendTransactionalForAuthorizedPerson } from 'src/logic-functions/send-transactional';
 import { handleSyncAllRoute } from 'src/logic-functions/sync-all.route';
+import { handleSyncMappedListsRoute } from 'src/logic-functions/sync-mapped-lists.route';
 import { handleSyncStatusRoute } from 'src/logic-functions/sync-status.route';
+import { handleSyncTimelineRoute } from 'src/logic-functions/sync-timeline.route';
 import { handleTestConnectionRoute } from 'src/logic-functions/test-connection.route';
 import { handleTransactionalListRoute } from 'src/logic-functions/transactional-list.route';
+import { handleTwentyListsRoute } from 'src/logic-functions/twenty-lists.route';
 import { handleUnsubscribeRoute } from 'src/logic-functions/unsubscribe.route';
 import { NotifuseApiError, type NotifuseClient } from 'src/notifuse/client';
 import { type KvStoreLike } from 'src/sync/sync-lock';
@@ -680,5 +684,247 @@ describe('overview route', () => {
         },
       ],
     });
+  });
+});
+
+describe('create-list, twenty-lists, sync-mapped-lists, and sync-timeline routes', () => {
+  it('creates a private Notifuse list and rejects missing name or non-admin callers', async () => {
+    const forbidden = (await handleCreateListRoute(makeRouteEvent({ name: 'VIP' }), {
+      env: BASE_ENV,
+      metadataClient: nonAdminMetadataClient,
+    })) as LogicResponse;
+    expect(forbidden.status).toBe(403);
+
+    const missingName = (await handleCreateListRoute(makeRouteEvent({ name: '  ' }), {
+      env: BASE_ENV,
+      metadataClient: adminMetadataClient,
+    })) as LogicResponse;
+    expect(missingName.status).toBe(400);
+
+    const unconfigured = (await handleCreateListRoute(makeRouteEvent({ name: 'VIP' }), {
+      env: {},
+      metadataClient: adminMetadataClient,
+    })) as LogicResponse;
+    expect(unconfigured.status).toBe(400);
+
+    const mockClient = {
+      createPrivateListFromName: vi.fn().mockResolvedValue({
+        id: 'vipclients',
+        name: 'VIP Clients',
+        is_double_optin: false,
+        is_public: false,
+        description: 'Synced from Twenty',
+      }),
+    } as unknown as NotifuseClient;
+
+    const created = (await handleCreateListRoute(
+      makeRouteEvent({ name: 'VIP Clients', description: 'Synced from Twenty' }),
+      {
+        env: BASE_ENV,
+        metadataClient: adminMetadataClient,
+        createClient: () => mockClient,
+      },
+    )) as LogicResponse;
+    expect(created.status).toBe(201);
+    expect(created.body).toEqual({
+      list: {
+        id: 'vipclients',
+        name: 'VIP Clients',
+        isDoubleOptin: false,
+        isPublic: false,
+        description: 'Synced from Twenty',
+      },
+    });
+  });
+
+  it('lists Twenty mailing lists for admins and rejects non-admin callers', async () => {
+    const forbidden = (await handleTwentyListsRoute(makeRouteEvent({}), {
+      metadataClient: nonAdminMetadataClient,
+    })) as LogicResponse;
+    expect(forbidden.status).toBe(403);
+
+    const res = await handleTwentyListsRoute(makeRouteEvent({}), {
+      metadataClient: adminMetadataClient,
+      reader: {
+        listMessageLists: vi
+          .fn()
+          .mockResolvedValue([{ id: 'ml-1', name: 'Customers', description: '' }]),
+      } as unknown as TwentySyncReader,
+    });
+    expect(res).toEqual({
+      lists: [{ id: 'ml-1', name: 'Customers', description: '' }],
+    });
+  });
+
+  it('validates config on sync-mapped-lists, queues sync with 202, and rejects concurrent run with 409', async () => {
+    const baseDeps = {
+      kv: createMemoryKv(),
+      reader: {} as TwentySyncReader,
+      enqueueJobs: vi.fn().mockResolvedValue(undefined),
+      createClient: () => ({}) as NotifuseClient,
+      metadataClient: adminMetadataClient,
+    };
+
+    const unconfigured = (await handleSyncMappedListsRoute(makeRouteEvent({}), {
+      ...baseDeps,
+      env: {},
+    })) as LogicResponse;
+    expect(unconfigured.status).toBe(400);
+
+    const noRules = (await handleSyncMappedListsRoute(makeRouteEvent({}), {
+      ...baseDeps,
+      env: { ...BASE_ENV, LIST_MAPPING_JSON: JSON.stringify({ version: 1, mappings: [] }) },
+    })) as LogicResponse;
+    expect(noRules.status).toBe(400);
+
+    const validEnv = {
+      ...BASE_ENV,
+      LIST_MAPPING_JSON: JSON.stringify({
+        version: 1,
+        revision: 1,
+        workspaceId: 'acme',
+        mappings: [
+          {
+            twentyListId: '22222222-2222-4222-8222-222222222222',
+            notifuseListId: 'vip',
+            syncMode: 'add_only',
+            enabled: true,
+            skipDoubleOptIn: false,
+          },
+        ],
+      }),
+    };
+
+    const kv = createMemoryKv();
+    const enqueueJobs = vi.fn().mockResolvedValue(undefined);
+    const first = (await handleSyncMappedListsRoute(makeRouteEvent({}), {
+      ...baseDeps,
+      env: validEnv,
+      kv,
+      enqueueJobs,
+      now: () => 1_700_000_000_000,
+    })) as LogicResponse;
+    expect(first.status).toBe(202);
+    expect(enqueueJobs).toHaveBeenCalledTimes(1);
+
+    const second = (await handleSyncMappedListsRoute(makeRouteEvent({}), {
+      ...baseDeps,
+      env: validEnv,
+      kv,
+      enqueueJobs,
+      now: () => 1_700_000_005_000,
+    })) as LogicResponse;
+    expect(second.status).toBe(409);
+  });
+
+  it('triggers manual timeline sync, rejects disabled/mismatched config, and returns 202 when already running', async () => {
+    const baseDeps = {
+      reader: {} as TwentySyncReader,
+      createClient: () => ({}) as NotifuseClient,
+      metadataClient: adminMetadataClient,
+    };
+
+    const disabled = (await handleSyncTimelineRoute(makeRouteEvent({}), {
+      ...baseDeps,
+      env: BASE_ENV,
+      kv: createMemoryKv(),
+      enqueueJobs: vi.fn(),
+    })) as LogicResponse;
+    expect(disabled.status).toBe(400);
+
+    const mismatchedEnv = {
+      ...BASE_ENV,
+      TIMELINE_SYNC_JSON: JSON.stringify({
+        version: 1,
+        revision: 2,
+        enabled: true,
+        workspaceId: 'other-ws',
+        apiUrl: 'https://acme.notifuse.cloud',
+        deliverabilityAlerts: true,
+        transactionalAndAutomations: true,
+        broadcasts: false,
+        opensAndClicks: false,
+      }),
+    };
+    const mismatch = (await handleSyncTimelineRoute(makeRouteEvent({}), {
+      ...baseDeps,
+      env: mismatchedEnv,
+      kv: createMemoryKv(),
+      enqueueJobs: vi.fn(),
+    })) as LogicResponse;
+    expect(mismatch.status).toBe(400);
+
+    const validTimelineEnv = {
+      ...BASE_ENV,
+      TIMELINE_SYNC_JSON: JSON.stringify({
+        version: 1,
+        revision: 2,
+        enabled: true,
+        workspaceId: 'acme',
+        apiUrl: 'https://acme.notifuse.cloud',
+        deliverabilityAlerts: true,
+        transactionalAndAutomations: true,
+        broadcasts: false,
+        opensAndClicks: false,
+      }),
+    };
+    const kv = createMemoryKv();
+    const enqueueJobs = vi.fn().mockResolvedValue(undefined);
+    const queued = (await handleSyncTimelineRoute(
+      makeRouteEvent({ expectedRevision: 2 }),
+      {
+        ...baseDeps,
+        env: validTimelineEnv,
+        kv,
+        enqueueJobs,
+        now: () => 1_700_000_000_000,
+      },
+    )) as LogicResponse;
+    expect(queued.status).toBe(202);
+    expect(queued.body).toMatchObject({ queued: true });
+
+    await kv.set('timeline-sync-status', {
+      inProgress: true,
+      runId: 'run-active',
+      trigger: 'manual',
+      configRevision: 2,
+      endpointKeyHash: null,
+      startedAt: 1_700_000_000_000,
+      heartbeatAt: 1_700_000_000_000,
+      finishedAt: null,
+      createdCount: 0,
+      dedupedCount: 0,
+      skippedCount: 0,
+      errorCount: 0,
+      truncatedStreams: [],
+      lastError: null,
+      lastWarning: null,
+      pendingFollowUp: false,
+      enabledStreams: [],
+      streams: {},
+    });
+
+    const alreadyRunning = (await handleSyncTimelineRoute(makeRouteEvent({}), {
+      ...baseDeps,
+      env: validTimelineEnv,
+      kv,
+      enqueueJobs,
+      now: () => 1_700_000_005_000,
+    })) as LogicResponse;
+    expect(alreadyRunning.status).toBe(202);
+    expect(alreadyRunning.body).toMatchObject({
+      queued: false,
+      alreadyRunning: true,
+      followUpMarked: true,
+    });
+
+    const forbidden = (await handleSyncTimelineRoute(makeRouteEvent({}), {
+      ...baseDeps,
+      env: validTimelineEnv,
+      kv: createMemoryKv(),
+      enqueueJobs: vi.fn(),
+      metadataClient: nonAdminMetadataClient,
+    })) as LogicResponse;
+    expect(forbidden.status).toBe(403);
   });
 });

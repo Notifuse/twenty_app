@@ -1,5 +1,8 @@
 # Notifuse for Twenty
 
+[![CI](https://github.com/Notifuse/twenty_app/actions/workflows/ci.yml/badge.svg)](https://github.com/Notifuse/twenty_app/actions/workflows/ci.yml)
+[![codecov](https://codecov.io/gh/Notifuse/twenty_app/graph/badge.svg)](https://codecov.io/gh/Notifuse/twenty_app)
+
 Official [Notifuse](https://www.notifuse.com) app for [Twenty CRM](https://twenty.com) (`twenty-sdk@2.65.0`).
 
 ## Features

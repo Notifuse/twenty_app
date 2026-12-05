@@ -35,12 +35,14 @@
     "typecheck": "tsgo --noEmit -p tsconfig.spec.json",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:unit": "vitest run --config vitest.unit.config.ts"
+    "test:unit": "vitest run --config vitest.unit.config.ts",
+    "test:coverage": "vitest run --config vitest.unit.config.ts --coverage"
   },
   "devDependencies": {
     "@types/node": "^24.19.4",
     "@types/react": "^19.3.3",
     "@typescript/native-preview": "^7.0.0-dev.20260707.2",
+    "@vitest/coverage-v8": "^5.1.2",
     "oxlint": "^1.96.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

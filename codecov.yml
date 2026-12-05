@@ -1,0 +1,31 @@
+coverage:
+  precision: 2
+  round: down
+  range: '60...80'
+  status:
+    project:
+      default:
+        target: 80%
+        threshold: 2%
+    patch: off
+  ignore:
+    - 'src/**/__tests__/**'
+    - 'src/**/*.test.ts'
+    - 'src/**/*.integration-test.ts'
+    - 'src/front-components/**'
+    - 'src/ui/**'
+    - 'src/application-config.ts'
+    - 'src/default-role.ts'
+    - 'src/constants/**'
+    - 'src/command-menu-items/**'
+    - 'src/navigation-menu-items/**'
+    - 'src/page-layouts/**'
+    - 'src/page-layout-tabs/**'
+    - 'src/settings-menu-items/**'
+    - 'src/timeline-activity-types/**'
+    - 'src/logic-functions/*.event.ts'
+    - 'src/logic-functions/*.worker.ts'
+    - 'src/logic-functions/*.cron.ts'
+    - 'src/logic-functions/health-check.ts'
+    - 'src/sync/runtime.ts'
+    - 'src/notifuse/types.ts'

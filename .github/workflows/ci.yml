@@ -8,6 +8,7 @@ on:
 
 permissions:
   contents: read
+  id-token: write
 
 env:
   TWENTY_VERSION: v2.65.0
@@ -51,8 +52,19 @@ jobs:
       - name: Typecheck
         run: yarn typecheck
 
-      - name: Unit tests
-        run: yarn test:unit
+      - name: Unit tests with coverage
+        run: yarn test:coverage
+
+      - name: Upload coverage to Codecov
+        uses: codecov/codecov-action@v5
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          use_oidc: ${{ secrets.CODECOV_TOKEN == '' && !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork) }}
+          slug: Notifuse/twenty_app
+          files: ./coverage/lcov.info
+          flags: unit
+          name: codecov-unit-tests
+          fail_ci_if_error: false
 
       - name: Run integration tests
         run: yarn test
