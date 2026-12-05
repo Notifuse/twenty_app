@@ -32,7 +32,6 @@ export default defineApplication({
   ],
   websiteUrl: 'https://www.notifuse.com',
   termsUrl: 'https://www.notifuse.com/terms/',
-  emailSupport: 'hello@notifuse.com',
   issueReportUrl: 'https://github.com/Notifuse/twenty_app/issues',
   applicationVariables: {
     NOTIFUSE_API_URL: {

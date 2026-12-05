@@ -1,8 +1,8 @@
 {
   "name": "notifuse-twenty",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Connect Twenty CRM with Notifuse: contact & list sync, live emailing tab, email timeline & previews, and workflow actions.",
-  "author": "Notifuse <hello@notifuse.com>",
+  "author": "Notifuse",
   "license": "MIT",
   "homepage": "https://www.notifuse.com",
   "repository": {

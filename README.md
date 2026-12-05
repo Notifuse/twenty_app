@@ -3,7 +3,7 @@
 [![CI](https://github.com/Notifuse/twenty_app/actions/workflows/ci.yml/badge.svg)](https://github.com/Notifuse/twenty_app/actions/workflows/ci.yml)
 [![codecov](https://codecov.io/gh/Notifuse/twenty_app/graph/badge.svg)](https://codecov.io/gh/Notifuse/twenty_app)
 
-Official [Notifuse](https://www.notifuse.com) app for [Twenty CRM](https://twenty.com) (`twenty-sdk@2.65.0`).
+Official [Notifuse](https://www.notifuse.com) app for [Twenty CRM](https://twenty.com) (`twenty-sdk@2.65.0`). [Read the documentation](https://www.notifuse.com/docs/integrations/twenty-app/).
 
 ![Notifuse for Twenty](.github/cover.png)
 
@@ -34,4 +34,4 @@ Local dev instructions are in [SETUP.md](SETUP.md).
 
 ## Links
 
-[Website](https://www.notifuse.com) · [Docs](https://docs.notifuse.com) · [Issues](https://github.com/Notifuse/twenty_app/issues) · [Changelog](CHANGELOG.md) · [License (MIT)](LICENSE) · [hello@notifuse.com](mailto:hello@notifuse.com)
+[Website](https://www.notifuse.com) · [Docs](https://www.notifuse.com/docs/integrations/twenty-app/) · [Issues](https://github.com/Notifuse/twenty_app/issues) · [Changelog](CHANGELOG.md) · [License (MIT)](LICENSE)

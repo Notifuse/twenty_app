@@ -2,6 +2,12 @@
 
 All notable changes to this application are documented in this file.
 
+## 1.0.1 (2026-12-05)
+
+- Shorter README with cover image, CI/Codecov badges, and direct link to the Twenty integration documentation.
+- Removed contact email address from package metadata and README.
+- Aligned Codecov LCOV coverage configuration (`>= 80%`) and expanded unit tests (19 suites / 145 tests).
+
 ## 1.0.0 (2026-12-05)
 
 First public release of the Notifuse app for Twenty (`twenty-sdk` 2.65.0).
