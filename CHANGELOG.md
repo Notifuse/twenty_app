@@ -2,9 +2,9 @@
 
 All notable changes to this application are documented in this file.
 
-## 0.1.0
+## 1.0.0 (2026-12-05)
 
-First release of the Notifuse app for Twenty (`twenty-sdk` 2.65.0).
+First public release of the Notifuse app for Twenty (`twenty-sdk` 2.65.0).
 
 - One-way Twenty to Notifuse contact sync (`CONTACT_SYNC_ENABLED` off by default), covering `Person`, `Company`, and `Opportunity` updates plus a nightly incremental sweep and a manual full sync.
 - One-way Twenty mailing list (`messageList`) to Notifuse list mapping in Settings › Notifuse (`LIST_MAPPING_JSON`), working independently of global contact sync, with a 1-click `Create in Notifuse` action (private, single opt-in, strict alphanumeric ID with collision retry), per-rule `Add only` or `Managed by Twenty (add and remove)` sync mode, live double opt-in and 404 checks, opt-out preservation on removal, Person merge and email-change handling, a dedicated `list-sync-status` KV lock, and a manual plus nightly incremental catch-up worker.

@@ -1,11 +1,13 @@
 # Publishes the app to npm with provenance (npm trusted publishing).
 #
 # One-time setup:
-# 1. On npmjs.com open your package > Settings > Trusted Publisher and register
-#    this repository (Notifuse/twenty_app) and this workflow file (publish.yml).
+# 1. For the very first publish of a brand-new package, either provide a
+#    temporary NPM_TOKEN repository secret (removed afterwards) or bootstrap
+#    locally, then on npmjs.com open your package > Settings > Trusted Publisher
+#    and register this repository (Notifuse/twenty_app) and publish.yml.
 #    See https://docs.npmjs.com/trusted-publishers
-# 2. Push a version tag (e.g. `git tag v0.1.0 && git push --tags`) or run the
-#    workflow manually from the Actions tab.
+# 2. Push a version tag (e.g. `git tag v1.0.0 && git push origin v1.0.0`) or run
+#    the workflow manually from the Actions tab.
 #
 # Publishing with provenance certifies which GitHub repository the package is
 # built from. This is also how you claim ownership of your app in a Twenty
@@ -35,7 +37,6 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version-file: '.nvmrc'
-          registry-url: https://registry.npmjs.org
 
       - name: Enable Corepack
         run: |
@@ -51,6 +52,21 @@ jobs:
 
       - name: Install dependencies
         run: yarn install --immutable
+
+      - name: Verify build quality
+        run: |
+          yarn lint
+          yarn typecheck
+          yarn test:unit
+
+      - name: Configure npm auth if token provided
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if [ -n "$NPM_TOKEN" ]; then
+            echo "//registry.npmjs.org/:_authToken=${NPM_TOKEN}" > ~/.npmrc
+            chmod 600 ~/.npmrc
+          fi
 
       - name: Publish to npm
         # Uncomment if publishing from a private source repo: npm rejects
