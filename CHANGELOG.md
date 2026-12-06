@@ -2,6 +2,10 @@
 
 All notable changes to this application are documented in this file.
 
+## 1.1.2 (2026-12-06)
+
+- Added Privacy, Pricing, and Support details to `README.md` to match the Twenty Marketplace review checklist, and documented broadcast and transactional template previews.
+
 ## 1.1.1 (2026-12-06)
 
 - Refreshed all 5 Marketplace gallery screenshots on Twenty `2.68.1` with clean English demo data, including the Notifuse overview page with live broadcast statistics, transactional preview actions, and the Side Panel template preview (A/B variations and language switcher).
