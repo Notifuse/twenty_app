@@ -445,4 +445,44 @@ describe('NotifuseClient', () => {
       status: 403,
     });
   });
+
+  it('blocks DNS rebinding to private/metadata/loopback IPs and caches verified public DNS lookups', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockImplementation(async () => jsonResponse({ lists: [] }));
+
+    const rebindingLookup = vi
+      .fn()
+      .mockResolvedValue([{ address: '169.254.169.254', family: 4 }]);
+    const blockedClient = new NotifuseClient(CONFIG, {
+      fetch: fetchMock,
+      lookup: rebindingLookup,
+    });
+
+    await expect(blockedClient.testConnection()).rejects.toMatchObject({
+      status: 400,
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    const mappedLoopbackClient = new NotifuseClient(CONFIG, {
+      fetch: fetchMock,
+      lookup: vi.fn().mockResolvedValue([{ address: '::ffff:127.0.0.1', family: 6 }]),
+    });
+    await expect(mappedLoopbackClient.testConnection()).rejects.toMatchObject({
+      status: 400,
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    const publicLookup = vi
+      .fn()
+      .mockResolvedValue([{ address: '93.184.216.34', family: 4 }]);
+    const safeClient = new NotifuseClient(CONFIG, {
+      fetch: fetchMock,
+      lookup: publicLookup,
+    });
+    expect(await safeClient.testConnection()).toEqual({ listsCount: 0 });
+    expect(await safeClient.testConnection()).toEqual({ listsCount: 0 });
+    expect(publicLookup).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
 });

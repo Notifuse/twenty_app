@@ -128,13 +128,36 @@ const REST_PAGE_LIMIT = 200;
 const TIMELINE_DETAIL_FIELDS =
   'id,happensAt,targetPerson,timelineActivityTypeId,timelineActivityTypeSnapshot,properties';
 
-const chunkIds = (ids: string[], size: number): string[][] => {
-  const unique = Array.from(new Set(ids.filter(Boolean)));
+const SAFE_FILTER_ID_REGEX = /^[A-Za-z0-9_-]{1,64}$/;
+const SAFE_FILTER_TIMESTAMP_REGEX = /^[0-9TZ:+.-]{1,64}$/i;
+
+const sanitizeFilterId = (raw: string): string | null => {
+  const trimmed = raw.trim();
+  return SAFE_FILTER_ID_REGEX.test(trimmed) ? trimmed : null;
+};
+
+const assertSafeTimestamp = (raw: string): string => {
+  const trimmed = raw.trim();
+  if (!SAFE_FILTER_TIMESTAMP_REGEX.test(trimmed)) {
+    throw new Error('Invalid filter timestamp');
+  }
+  return trimmed;
+};
+
+const chunkUniqueStrings = (values: string[], size: number): string[][] => {
+  const unique = Array.from(new Set(values.filter(Boolean)));
   const out: string[][] = [];
   for (let i = 0; i < unique.length; i += size) {
     out.push(unique.slice(i, i + size));
   }
   return out;
+};
+
+const chunkIds = (ids: string[], size: number): string[][] => {
+  const safeIds = ids
+    .map((id) => sanitizeFilterId(id))
+    .filter((id): id is string => id !== null);
+  return chunkUniqueStrings(safeIds, size);
 };
 
 const escapeIlike = (value: string): string =>
@@ -205,7 +228,7 @@ export class DefaultTwentySyncReader implements TwentySyncReader {
         limit: opts.limit ?? REST_PAGE_LIMIT,
         ...(opts.cursor ? { starting_after: opts.cursor } : {}),
         ...(opts.updatedAfter
-          ? { filter: `updatedAt[gte]:"${opts.updatedAfter}"` }
+          ? { filter: `updatedAt[gte]:"${assertSafeTimestamp(opts.updatedAfter)}"` }
           : {}),
       },
     });
@@ -217,7 +240,13 @@ export class DefaultTwentySyncReader implements TwentySyncReader {
     _config: FieldMappingConfig,
     opts: { cursor?: string | null; limit?: number } = {},
   ): Promise<RestPageResponse<TwentyRecordMap>> {
-    const unique = Array.from(new Set(companyIds.filter(Boolean)));
+    const unique = Array.from(
+      new Set(
+        companyIds
+          .map((id) => sanitizeFilterId(id))
+          .filter((id): id is string => id !== null),
+      ),
+    );
     if (unique.length === 0) {
       return { records: [], endCursor: null, hasNextPage: false };
     }
@@ -327,7 +356,7 @@ export class DefaultTwentySyncReader implements TwentySyncReader {
         depth: 0,
         limit: REST_PAGE_LIMIT,
         fields: 'id',
-        filter: `updatedAt[gte]:"${updatedAfter}"`,
+        filter: `updatedAt[gte]:"${assertSafeTimestamp(updatedAfter)}"`,
         ...(cursor ? { starting_after: cursor } : {}),
       },
     });
@@ -351,7 +380,7 @@ export class DefaultTwentySyncReader implements TwentySyncReader {
       query: {
         depth: 0,
         limit: REST_PAGE_LIMIT,
-        filter: `updatedAt[gte]:"${updatedAfter}"`,
+        filter: `updatedAt[gte]:"${assertSafeTimestamp(updatedAfter)}"`,
         ...(cursor ? { starting_after: cursor } : {}),
       },
     });
@@ -439,9 +468,13 @@ export class DefaultTwentySyncReader implements TwentySyncReader {
     cursor?: string | null;
     limit?: number;
   }): Promise<RestPageResponse<TwentyMessageListMemberRecord>> {
+    const safeListId = sanitizeFilterId(opts.listId);
+    if (!safeListId) {
+      return { records: [], endCursor: null, hasNextPage: false };
+    }
     const filter = opts.updatedAfter
-      ? `and(listId[eq]:"${opts.listId}",updatedAt[gte]:"${opts.updatedAfter}")`
-      : `listId[eq]:"${opts.listId}"`;
+      ? `and(listId[eq]:"${safeListId}",updatedAt[gte]:"${assertSafeTimestamp(opts.updatedAfter)}")`
+      : `listId[eq]:"${safeListId}"`;
 
     const res = await this.rest.get<RawRestListEnvelope>('/rest/messageListMembers', {
       query: {
@@ -612,12 +645,13 @@ export class DefaultTwentySyncReader implements TwentySyncReader {
   }
 
   async fetchPersonEmailIncludingDeleted(personId: string): Promise<string | null> {
-    if (!personId) return null;
+    const safePersonId = sanitizeFilterId(personId);
+    if (!safePersonId) return null;
     const res = await this.rest.get<RawRestListEnvelope>('/rest/people', {
       query: {
         depth: 0,
         limit: 1,
-        filter: `and(id[eq]:"${personId}",or(deletedAt[is]:NULL,deletedAt[is]:NOT_NULL))`,
+        filter: `and(id[eq]:"${safePersonId}",or(deletedAt[is]:NULL,deletedAt[is]:NOT_NULL))`,
       },
     });
     const person = extractRestRecords<TwentyRecordMap>(res, 'people').records[0];
@@ -642,7 +676,7 @@ export class DefaultTwentySyncReader implements TwentySyncReader {
     }
 
     const wantedSet = new Set(normalized);
-    for (const chunk of chunkIds(normalized, EMAIL_LOOKUP_CHUNK_SIZE)) {
+    for (const chunk of chunkUniqueStrings(normalized, EMAIL_LOOKUP_CHUNK_SIZE)) {
       const orFilter = chunk.map((email) => ({
         emails: { primaryEmail: { ilike: escapeIlike(email) } },
       }));

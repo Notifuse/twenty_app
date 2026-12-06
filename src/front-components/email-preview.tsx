@@ -630,6 +630,9 @@ const EmailPreviewPanel = () => {
                 boxSizing: 'border-box',
               }}
             >
+              {/* Twenty's Remote DOM sanitizeIframeSandbox("") falls back to
+                  "allow-scripts allow-forms allow-popups", whereas passing
+                  "allow-scripts" emits strictly "allow-scripts" (no forms/popups/same-origin). */}
               <iframe
                 title={t('Email preview')}
                 srcDoc={data.html ?? ''}

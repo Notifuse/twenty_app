@@ -449,4 +449,24 @@ describe('DefaultTwentySyncReader', () => {
     expect(await resolvePreviewFrontComponentId({}, customResolver)).toBe('fc-123');
     expect(await resolvePreviewFrontComponentId({}, customResolver)).toBeNull();
   });
+
+  it('drops unsafe filter IDs and rejects malformed filter timestamps', async () => {
+    const { rest, reader } = makeDeps();
+    expect(
+      await reader.fetchPeopleByIds(['bad,id[in]:[1]', 'bad"quote'], DEFAULT_FIELD_MAPPING),
+    ).toEqual([]);
+    expect(
+      await reader.fetchPersonEmailIncludingDeleted('bad"),or(id[is]:NOT_NULL'),
+    ).toBeNull();
+    expect(
+      await reader.listMessageListMembersPage({ listId: 'bad"list' }),
+    ).toEqual({ records: [], endCursor: null, hasNextPage: false });
+    expect(rest.get).not.toHaveBeenCalled();
+
+    await expect(
+      reader.fetchPeoplePage(DEFAULT_FIELD_MAPPING, {
+        updatedAfter: '2026-12-01",or(id[is]:NOT_NULL)',
+      }),
+    ).rejects.toThrow(/Invalid filter timestamp/);
+  });
 });

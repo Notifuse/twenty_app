@@ -1,7 +1,7 @@
 export const MAX_EMAIL_PREVIEW_HTML_BYTES = 1_500_000;
 
 export const EMAIL_PREVIEW_CSP =
-  "default-src 'none'; script-src 'none'; object-src 'none'; frame-src 'none'; child-src 'none'; worker-src 'none'; connect-src 'none'; media-src 'none'; base-uri 'none'; form-action 'none'; style-src 'unsafe-inline' https:; img-src https: http: data:; font-src https: data:;";
+  "default-src 'none'; script-src 'none'; object-src 'none'; frame-src 'none'; child-src 'none'; worker-src 'none'; connect-src 'none'; media-src 'none'; base-uri 'none'; form-action 'none'; style-src 'unsafe-inline' https:; img-src https: data:; font-src https: data:;";
 
 const PREVIEW_LINK_STYLE =
   'a[data-notifuse-link]{cursor:default;}a[data-notifuse-link]:not([style*="color"]){color:#1a73e8;text-decoration:underline;}';
@@ -284,7 +284,7 @@ export const sanitizeImageUrl = (rawValue: string): string | null => {
   if (!compact) return null;
 
   const lower = compact.toLowerCase();
-  if (lower.startsWith('https://') || lower.startsWith('http://')) {
+  if (lower.startsWith('https://')) {
     return decoded;
   }
   if (SAFE_DATA_IMAGE_REGEX.test(compact)) {
@@ -348,90 +348,253 @@ const findMatchingParen = (input: string, openIndex: number): number => {
   return -1;
 };
 
-const stripCssFunctionCall = (css: string, fnNameRegex: RegExp): string => {
-  let result = '';
-  let cursor = 0;
+const ALLOWED_CSS_AT_RULES = new Set([
+  'media',
+  'supports',
+  'font-face',
+  'keyframes',
+  '-webkit-keyframes',
+  'page',
+  'layer',
+]);
 
-  while (cursor < css.length) {
-    fnNameRegex.lastIndex = cursor;
-    const match = fnNameRegex.exec(css);
-    if (!match) {
-      result += css.slice(cursor);
-      break;
+const isCssIdentChar = (ch: string): boolean =>
+  (ch >= 'a' && ch <= 'z') ||
+  (ch >= 'A' && ch <= 'Z') ||
+  (ch >= '0' && ch <= '9') ||
+  ch === '-' ||
+  ch === '_' ||
+  ch.charCodeAt(0) >= 0x80;
+
+const readCssIdentOrEscaped = (
+  css: string,
+  start: number,
+): { raw: string; decoded: string; end: number } => {
+  let i = start;
+  while (i < css.length) {
+    const ch = css[i] ?? '';
+    if (ch === '\\') {
+      i += 1;
+      if (i >= css.length) break;
+      const esc = css[i] ?? '';
+      if (/[0-9a-fA-F]/.test(esc)) {
+        let hexCount = 0;
+        while (i < css.length && hexCount < 6 && /[0-9a-fA-F]/.test(css[i] ?? '')) {
+          i += 1;
+          hexCount += 1;
+        }
+        if (i < css.length && /[\t\n\f\r ]/.test(css[i] ?? '')) {
+          if (css[i] === '\r' && css[i + 1] === '\n') {
+            i += 2;
+          } else {
+            i += 1;
+          }
+        }
+      } else {
+        i += 1;
+      }
+      continue;
     }
-    const start = match.index;
-    const openParen = start + match[0].length - 1;
-    const closeParen = findMatchingParen(css, openParen);
-    result += css.slice(cursor, start);
-    result += 'none';
-    if (closeParen === -1) {
-      break;
+    if (isCssIdentChar(ch)) {
+      i += 1;
+      continue;
     }
-    cursor = closeParen + 1;
+    break;
   }
+  const raw = css.slice(start, i);
+  return { raw, decoded: decodeCssEscapes(raw), end: i };
+};
 
-  return result;
+const skipCssString = (css: string, quoteIndex: number): number => {
+  const quote = css[quoteIndex];
+  let i = quoteIndex + 1;
+  while (i < css.length) {
+    const ch = css[i];
+    if (ch === '\\') {
+      i += 2;
+      continue;
+    }
+    if (ch === quote) {
+      return i + 1;
+    }
+    i += 1;
+  }
+  return css.length;
+};
+
+const skipDisallowedAtRule = (css: string, fromIndex: number): number => {
+  let i = fromIndex;
+  let parenDepth = 0;
+  let braceDepth = 0;
+
+  while (i < css.length) {
+    const ch = css[i] ?? '';
+    if (ch === '"' || ch === "'") {
+      i = skipCssString(css, i);
+      continue;
+    }
+    if (ch === '(') {
+      parenDepth += 1;
+      i += 1;
+      continue;
+    }
+    if (ch === ')') {
+      if (parenDepth > 0) parenDepth -= 1;
+      i += 1;
+      continue;
+    }
+    if (ch === '{') {
+      braceDepth += 1;
+      i += 1;
+      continue;
+    }
+    if (ch === '}') {
+      if (braceDepth > 0) {
+        braceDepth -= 1;
+        i += 1;
+        if (braceDepth === 0 && parenDepth === 0) {
+          return i;
+        }
+        continue;
+      }
+      return i;
+    }
+    if (ch === ';' && parenDepth === 0 && braceDepth === 0) {
+      return i + 1;
+    }
+    i += 1;
+  }
+  return css.length;
+};
+
+const skipCssDeclarationValue = (css: string, fromIndex: number): number => {
+  let i = fromIndex;
+  let parenDepth = 0;
+  while (i < css.length) {
+    const ch = css[i] ?? '';
+    if (ch === '"' || ch === "'") {
+      i = skipCssString(css, i);
+      continue;
+    }
+    if (ch === '(') {
+      parenDepth += 1;
+      i += 1;
+      continue;
+    }
+    if (ch === ')') {
+      if (parenDepth > 0) parenDepth -= 1;
+      i += 1;
+      continue;
+    }
+    if (parenDepth === 0) {
+      if (ch === ';') return i + 1;
+      if (ch === '}') return i;
+    }
+    i += 1;
+  }
+  return css.length;
 };
 
 export const sanitizeCssText = (rawCss: string): string => {
   // Strip all CSS comments (including unclosed trailing comments) first.
-  let css = rawCss.replace(/\/\*[\s\S]*?(?:\*\/|$)/g, '');
+  const css = rawCss.replace(/\/\*[\s\S]*?(?:\*\/|$)/g, '');
 
-  // Strip @import rules completely (including escaped @\69 mport).
-  css = css.replace(/@(?:\\69\s*|\\49\s*|i)(?:\\6d\s*|\\4d\s*|m)(?:\\70\s*|\\50\s*|p)(?:\\6f\s*|\\4f\s*|o)(?:\\72\s*|\\52\s*|r)(?:\\74\s*|\\54\s*|t)[^;\n]*(?:;|$)/gi, '');
-  css = css.replace(/@import[^;\n]*(?:;|$)/gi, '');
-
-  // Strip legacy script-capable CSS properties.
-  css = css.replace(/-moz-binding\s*:[^;}]*(?:;|$)/gi, '');
-  css = css.replace(/\bbehavior\s*:[^;}]*(?:;|$)/gi, '');
-
-  // Neutralize expression(...) and image-set(...) / -webkit-image-set(...).
-  css = stripCssFunctionCall(css, /\bexpression\s*\(/gi);
-  css = stripCssFunctionCall(css, /(?:-webkit-)?image-set\s*\(/gi);
-
-  // Strict allowlist for url(...) values (also catches escaped \75 \72 \6c ).
-  const urlCallRegex =
-    /(?:url|\\0*75\s*(?:r|\\0*72\s*)(?:l|\\0*6c\s*))\s*\(/gi;
   let out = '';
-  let cursor = 0;
+  let i = 0;
 
-  while (cursor < css.length) {
-    urlCallRegex.lastIndex = cursor;
-    const match = urlCallRegex.exec(css);
-    if (!match) {
-      out += css.slice(cursor);
-      break;
-    }
-    const start = match.index;
-    const openParen = start + match[0].length - 1;
-    const closeParen = findMatchingParen(css, openParen);
-    out += css.slice(cursor, start);
+  while (i < css.length) {
+    const ch = css[i] ?? '';
 
-    if (closeParen === -1) {
-      out += 'none';
-      break;
+    if (ch === '"' || ch === "'") {
+      const end = skipCssString(css, i);
+      out += css.slice(i, end);
+      i = end;
+      continue;
     }
 
-    let inner = css.slice(openParen + 1, closeParen).trim();
-    if (
-      (inner.startsWith('"') && inner.endsWith('"') && inner.length >= 2) ||
-      (inner.startsWith("'") && inner.endsWith("'") && inner.length >= 2)
-    ) {
-      inner = inner.slice(1, -1);
+    if (ch === '@') {
+      const ident = readCssIdentOrEscaped(css, i + 1);
+      const ruleName = ident.decoded.trim().toLowerCase();
+      if (!ruleName || !ALLOWED_CSS_AT_RULES.has(ruleName)) {
+        i = skipDisallowedAtRule(css, ident.end);
+        continue;
+      }
+      out += `@${ruleName}`;
+      i = ident.end;
+      continue;
     }
 
-    const unescaped = decodeCssEscapes(inner).trim();
-    const safeUrl = sanitizeImageUrl(unescaped);
-    if (safeUrl) {
-      const escapedForCss = safeUrl.replace(/["\\\n\r\f]/g, (ch) =>
-        `\\${ch.charCodeAt(0).toString(16)} `,
-      );
-      out += `url("${escapedForCss}")`;
-    } else {
-      out += 'none';
+    if (ch === '\\' || isCssIdentChar(ch)) {
+      const ident = readCssIdentOrEscaped(css, i);
+      if (ident.end > i) {
+        const lowerIdent = ident.decoded.toLowerCase();
+        let wsEnd = ident.end;
+        while (wsEnd < css.length && /[\t\n\f\r ]/.test(css[wsEnd] ?? '')) {
+          wsEnd += 1;
+        }
+
+        // Check legacy script-capable CSS properties (-moz-binding, behavior), even if CSS-escaped.
+        if (
+          wsEnd < css.length &&
+          css[wsEnd] === ':' &&
+          (lowerIdent === '-moz-binding' || lowerIdent === 'behavior')
+        ) {
+          i = skipCssDeclarationValue(css, wsEnd + 1);
+          continue;
+        }
+
+        // Check CSS function calls (url, expression, image-set, -webkit-image-set), even if CSS-escaped.
+        if (wsEnd < css.length && css[wsEnd] === '(') {
+          if (
+            lowerIdent === 'expression' ||
+            lowerIdent === 'image-set' ||
+            lowerIdent === '-webkit-image-set'
+          ) {
+            const closeParen = findMatchingParen(css, wsEnd);
+            out += 'none';
+            if (closeParen === -1) {
+              break;
+            }
+            i = closeParen + 1;
+            continue;
+          }
+
+          if (lowerIdent === 'url') {
+            const closeParen = findMatchingParen(css, wsEnd);
+            if (closeParen === -1) {
+              out += 'none';
+              break;
+            }
+            let inner = css.slice(wsEnd + 1, closeParen).trim();
+            if (
+              (inner.startsWith('"') && inner.endsWith('"') && inner.length >= 2) ||
+              (inner.startsWith("'") && inner.endsWith("'") && inner.length >= 2)
+            ) {
+              inner = inner.slice(1, -1);
+            }
+            const unescaped = decodeCssEscapes(inner).trim();
+            const safeUrl = sanitizeImageUrl(unescaped);
+            if (safeUrl) {
+              const escapedForCss = safeUrl.replace(/["\\\n\r\f]/g, (escCh) =>
+                `\\${escCh.charCodeAt(0).toString(16)} `,
+              );
+              out += `url("${escapedForCss}")`;
+            } else {
+              out += 'none';
+            }
+            i = closeParen + 1;
+            continue;
+          }
+        }
+
+        out += ident.raw;
+        i = ident.end;
+        continue;
+      }
     }
 
-    cursor = closeParen + 1;
+    out += ch;
+    i += 1;
   }
 
   // Prevent closing </style> breakout inside <style> text content.

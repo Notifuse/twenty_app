@@ -1,4 +1,10 @@
-import { type NotifuseRuntimeConfig } from 'src/notifuse/config';
+import { lookup as defaultDnsLookup } from 'node:dns/promises';
+
+import {
+  isAllowedLocalDevHost,
+  isBlockedIpAddress,
+  type NotifuseRuntimeConfig,
+} from 'src/notifuse/config';
 import {
   type NotifuseBatchImportSummary,
   type NotifuseBroadcast,
@@ -81,8 +87,16 @@ export class NotifuseApiError extends Error {
   }
 }
 
+export interface DnsLookupEntry {
+  address: string;
+  family?: number;
+}
+
+export type DnsLookupAllFn = (hostname: string) => Promise<DnsLookupEntry[]>;
+
 export interface NotifuseClientOptions {
   fetch?: typeof globalThis.fetch;
+  lookup?: DnsLookupAllFn;
   sleep?: (ms: number) => Promise<void>;
   defaultTimeoutMs?: number;
   importTimeoutMs?: number;
@@ -178,16 +192,82 @@ const chunkContacts = (
 export class NotifuseClient {
   private readonly config: NotifuseRuntimeConfig;
   private readonly fetchImpl: typeof globalThis.fetch;
+  private readonly lookupImpl: DnsLookupAllFn | null;
   private readonly sleepImpl: (ms: number) => Promise<void>;
   private readonly defaultTimeoutMs: number;
   private readonly importTimeoutMs: number;
+  private readonly verifiedHosts = new Set<string>();
 
   constructor(config: NotifuseRuntimeConfig, options: NotifuseClientOptions = {}) {
     this.config = config;
     this.fetchImpl = options.fetch ?? globalThis.fetch;
+    this.lookupImpl =
+      options.lookup ??
+      (options.fetch
+        ? null
+        : (hostname: string) =>
+            defaultDnsLookup(hostname, { all: true, verbatim: true }));
     this.sleepImpl = options.sleep ?? defaultSleep;
     this.defaultTimeoutMs = options.defaultTimeoutMs ?? DEFAULT_TIMEOUT_MS;
     this.importTimeoutMs = options.importTimeoutMs ?? IMPORT_TIMEOUT_MS;
+  }
+
+  private async ensureSafeResolvedHost(
+    rawHostname: string,
+    endpoint: string,
+  ): Promise<void> {
+    if (!this.lookupImpl) return;
+    const hostname = rawHostname.trim().toLowerCase().replace(/^\[|\]$/g, '');
+    if (!hostname || this.verifiedHosts.has(hostname)) return;
+    if (isAllowedLocalDevHost(rawHostname)) {
+      this.verifiedHosts.add(hostname);
+      return;
+    }
+    if (isBlockedIpAddress(hostname, { allowLoopback: false })) {
+      throw new NotifuseApiError({
+        status: 400,
+        endpoint,
+        message: 'Notifuse URL points to a private or reserved IP address',
+      });
+    }
+    // Skip DNS lookup for valid public IP literals.
+    if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(hostname) || hostname.includes(':')) {
+      this.verifiedHosts.add(hostname);
+      return;
+    }
+
+    let entries: DnsLookupEntry[];
+    try {
+      entries = await this.lookupImpl(hostname);
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : 'DNS lookup failed';
+      throw new NotifuseApiError({
+        status: 0,
+        endpoint,
+        message: `Notifuse request failed: ${detail}`,
+      });
+    }
+
+    if (!Array.isArray(entries) || entries.length === 0) {
+      throw new NotifuseApiError({
+        status: 0,
+        endpoint,
+        message: 'Notifuse request failed: DNS lookup returned no addresses',
+      });
+    }
+
+    for (const entry of entries) {
+      if (isBlockedIpAddress(entry.address, { allowLoopback: false })) {
+        throw new NotifuseApiError({
+          status: 400,
+          endpoint,
+          message:
+            'Notifuse hostname resolved to a private, loopback, or reserved IP address',
+        });
+      }
+    }
+
+    this.verifiedHosts.add(hostname);
   }
 
   private async requestWithMeta<T>(
@@ -205,6 +285,7 @@ export class NotifuseClient {
     serverDate: string | null;
   }> {
     const url = new URL(`${this.config.apiUrl}${endpoint}`);
+    await this.ensureSafeResolvedHost(url.hostname, endpoint);
     if (opts.query) {
       for (const [key, value] of Object.entries(opts.query)) {
         if (value !== undefined && value !== '') {

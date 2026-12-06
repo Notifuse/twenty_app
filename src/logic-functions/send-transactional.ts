@@ -1,7 +1,9 @@
 import {
+  assertPersonUpdatePermission,
   HttpRouteError,
   resolveAuthorizedPerson,
   type PersonCoreClientLike,
+  type PersonUpdateMetadataClientLike,
 } from 'src/auth/authorize';
 import { NotifuseClient } from 'src/notifuse/client';
 import {
@@ -9,6 +11,7 @@ import {
   type NotifuseRuntimeConfig,
 } from 'src/notifuse/config';
 import { triggerCoalescedTimelineRefresh } from 'src/workflow-actions/timeline-refresh';
+import { WORKFLOW_JSON_MAX_BYTES } from 'src/workflow-actions/validation';
 import type { RoutePayload } from 'twenty-sdk/logic-function';
 
 export interface SendEmailRequestBody {
@@ -21,16 +24,21 @@ export interface SendEmailRequestBody {
 export interface SendEmailDeps {
   env: Record<string, string | undefined>;
   coreClient?: PersonCoreClientLike;
+  metadataClient?: PersonUpdateMetadataClientLike;
   createClient?: (config: NotifuseRuntimeConfig) => NotifuseClient;
   triggerTimelineRefresh?: () => Promise<void>;
 }
 
 const SAFE_ID_REGEX = /^[A-Za-z0-9_.-]{1,128}$/;
+const SAFE_NOTIFICATION_ID_REGEX = /^[\x21-\x7e]{1,128}$/;
+export const SEND_EMAIL_DATA_MAX_BYTES = WORKFLOW_JSON_MAX_BYTES;
 
 export const sendTransactionalForAuthorizedPerson = async (
   event: RoutePayload,
   deps: SendEmailDeps = { env: process.env },
 ) => {
+  await assertPersonUpdatePermission(event, deps.metadataClient);
+
   const body = (event.body ?? {}) as SendEmailRequestBody;
   const person = await resolveAuthorizedPerson(
     event,
@@ -44,8 +52,7 @@ export const sendTransactionalForAuthorizedPerson = async (
 
   if (
     typeof body.notificationId !== 'string' ||
-    !body.notificationId.trim() ||
-    body.notificationId.trim().length > 128
+    !SAFE_NOTIFICATION_ID_REGEX.test(body.notificationId.trim())
   ) {
     throw new HttpRouteError(400, 'A valid notificationId is required');
   }
@@ -60,6 +67,13 @@ export const sendTransactionalForAuthorizedPerson = async (
   if (body.data !== undefined && body.data !== null) {
     if (typeof body.data !== 'object' || Array.isArray(body.data)) {
       throw new HttpRouteError(400, 'data must be a JSON object');
+    }
+    const serializedBytes = Buffer.byteLength(JSON.stringify(body.data), 'utf8');
+    if (serializedBytes > SEND_EMAIL_DATA_MAX_BYTES) {
+      throw new HttpRouteError(
+        400,
+        `data exceeds the ${SEND_EMAIL_DATA_MAX_BYTES}-byte JSON size limit`,
+      );
     }
     data = body.data as Record<string, unknown>;
   }

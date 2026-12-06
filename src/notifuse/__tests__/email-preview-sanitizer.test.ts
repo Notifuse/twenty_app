@@ -116,10 +116,11 @@ describe('sanitizeEmailPreviewHtml', () => {
     expect(out).not.toContain('alert(');
   });
 
-  it('blocks javascript:, vbscript:, data:image/svg+xml, and HTML-entity encoded image URLs while allowing safe https/http/raster data images', () => {
+  it('blocks javascript:, vbscript:, http://, data:image/svg+xml, and HTML-entity encoded image URLs while allowing safe https/raster data images', () => {
     const raw = [
       '<img src="javascript:alert(1)">',
       '<img src="&#106;&#97;&#118;&#97;script:alert(2)">',
+      '<img src="http://insecure.example.com/pixel.gif">',
       '<img src="data:image/svg+xml;base64,PHN2Zy8+">',
       '<img src="data:text/html;base64,PHNjcmlwdD4=">',
       '<img src="https://cdn.example.com/hero.png">',
@@ -127,6 +128,7 @@ describe('sanitizeEmailPreviewHtml', () => {
     ].join('');
     const out = sanitizeEmailPreviewHtml(raw);
     expect(out).not.toContain('javascript:');
+    expect(out).not.toContain('insecure.example.com');
     expect(out).not.toContain('svg+xml');
     expect(out).not.toContain('text/html');
     expect(out).toContain('src="https://cdn.example.com/hero.png"');
@@ -173,11 +175,14 @@ describe('sanitizeEmailPreviewHtml', () => {
         <style>
           @import url("https://evil.example/track.css");
           @\\69 mport "https://evil.example/escaped.css";
+          @\\069mport "https://evil.example/leading-zero.css";
+          @\\000069\\00006d\\p\\o\\r\\t
+            "https://evil.example/multiline.css";
           .a { background: url("javascript:alert(1)"); }
           .b { background: url("\\6a avascript:alert(2)"); }
           .c { background: url("data:image/svg+xml;base64,PHN2Zz4="); }
           .d { background: image-set(url("https://evil.example/x.png") 1x); }
-          .e { width: expression(alert(3)); behavior: url(evil.htc); -moz-binding: url(x.xml); }
+          .e { width: expression(alert(3)); \\65 xpression(alert(6)); behavior: url(evil.htc); \\62 ehavior: url(evil2.htc); -moz-binding: url(x.xml); }
           .f { background: url("https://cdn.example.com/bg.jpg"); color: #222; }
           .g { content: "</style><script>alert(4)</script>"; }
         </style>

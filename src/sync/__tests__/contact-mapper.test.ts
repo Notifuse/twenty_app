@@ -157,4 +157,36 @@ describe('mapPersonToNotifuseContact', () => {
     });
     expect(truncateUnicode('é😀abc', 3)).toBe('é😀a');
   });
+
+  it('ignores inherited Object.prototype properties and blocks prototype-polluting keys', () => {
+    const mapped = mapPersonToNotifuseContact(
+      {
+        id: 'person-proto',
+        emails: { primaryEmail: 'proto@acme.fr' },
+        name: { firstName: 'Clara' },
+      },
+      null,
+      [],
+      {
+        ...DEFAULT_FIELD_MAPPING,
+        native: {
+          first_name: { object: 'person', path: 'toString' },
+          last_name: { object: 'person', path: 'name.__proto__' },
+        },
+        scalarCustom: {},
+        jsonSlot: 'custom_json_1',
+        jsonAttributes: [
+          { key: '__proto__', source: { object: 'person', path: 'name.firstName' } },
+          { key: 'safe_key', source: { object: 'person', path: 'name.firstName' } },
+        ],
+        opportunities: { ...DEFAULT_FIELD_MAPPING.opportunities, enabled: false },
+      },
+    );
+
+    expect(mapped).toEqual({
+      email: 'proto@acme.fr',
+      external_id: 'person-proto',
+      custom_json_1: { safe_key: 'Clara' },
+    });
+  });
 });

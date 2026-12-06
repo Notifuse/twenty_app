@@ -10,6 +10,8 @@ import {
 import { TEST_CONNECTION_ROUTE_UNIVERSAL_IDENTIFIER } from 'src/constants/universal-identifiers';
 import { NotifuseClient } from 'src/notifuse/client';
 import {
+  collectTwentyApiOrigins,
+  readBooleanVar,
   readNotifuseConfig,
   validateNotifuseBaseUrl,
   validateWorkspaceId,
@@ -73,7 +75,10 @@ export const handleTestConnectionRoute = async (
       const rawWs = body.workspaceId?.trim() ?? '';
       const rawKey = body.apiKey?.trim() ?? '';
 
-      const urlCheck = validateNotifuseBaseUrl(rawUrl);
+      const urlCheck = validateNotifuseBaseUrl(rawUrl, {
+        allowLocalHosts: !readBooleanVar(deps.env.NOTIFUSE_DISALLOW_LOCAL_HOSTS),
+        forbiddenOrigins: collectTwentyApiOrigins(deps.env),
+      });
       if (!urlCheck.ok) {
         throw new HttpRouteError(400, `API URL: ${urlCheck.error}`);
       }

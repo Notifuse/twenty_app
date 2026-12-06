@@ -2,10 +2,12 @@ import { defineLogicFunction } from 'twenty-sdk/define';
 import type { RoutePayload } from 'twenty-sdk/logic-function';
 
 import {
+  assertPersonUpdatePermission,
   HttpRouteError,
   resolveAuthorizedPerson,
   toErrorResponse,
   type PersonCoreClientLike,
+  type PersonUpdateMetadataClientLike,
 } from 'src/auth/authorize';
 import { UNSUBSCRIBE_ROUTE_UNIVERSAL_IDENTIFIER } from 'src/constants/universal-identifiers';
 import { NotifuseClient } from 'src/notifuse/client';
@@ -17,6 +19,7 @@ import {
 export interface UnsubscribeDeps {
   env: Record<string, string | undefined>;
   coreClient?: PersonCoreClientLike;
+  metadataClient?: PersonUpdateMetadataClientLike;
   createClient?: (config: NotifuseRuntimeConfig) => NotifuseClient;
 }
 
@@ -25,6 +28,8 @@ export const handleUnsubscribeRoute = async (
   deps: UnsubscribeDeps = { env: process.env },
 ) => {
   try {
+    await assertPersonUpdatePermission(event, deps.metadataClient);
+
     const body = (event.body ?? {}) as {
       personId?: unknown;
       listIds?: unknown;

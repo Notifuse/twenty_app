@@ -49,14 +49,26 @@ describe('validateNotifuseBaseUrl', () => {
     expect(validateNotifuseBaseUrl('http://10.0.0.5:8081').ok).toBe(false);
   });
 
-  it('blocks credentials, query strings, fragments, and metadata IPs', () => {
+  it('blocks credentials, query strings, fragments, private IPs, IPv4-mapped IPv6, and metadata IPs', () => {
     expect(validateNotifuseBaseUrl('https://user:pass@acme.notifuse.cloud').ok).toBe(false);
     expect(validateNotifuseBaseUrl('https://acme.notifuse.cloud?x=1').ok).toBe(false);
     expect(validateNotifuseBaseUrl('https://acme.notifuse.cloud#frag').ok).toBe(false);
     expect(validateNotifuseBaseUrl('https://169.254.169.254').ok).toBe(false);
     expect(validateNotifuseBaseUrl('http://169.254.169.254').ok).toBe(false);
+    expect(validateNotifuseBaseUrl('https://[::ffff:169.254.169.254]').ok).toBe(false);
+    expect(validateNotifuseBaseUrl('https://[::ffff:127.0.0.1]').ok).toBe(false);
+    expect(validateNotifuseBaseUrl('https://10.0.0.5').ok).toBe(false);
+    expect(validateNotifuseBaseUrl('https://172.16.4.2').ok).toBe(false);
+    expect(validateNotifuseBaseUrl('https://192.168.1.10').ok).toBe(false);
+    expect(validateNotifuseBaseUrl('https://100.100.100.200').ok).toBe(false);
+    expect(validateNotifuseBaseUrl('https://192.0.0.192').ok).toBe(false);
     expect(validateNotifuseBaseUrl('https://metadata.google.internal').ok).toBe(false);
+    expect(validateNotifuseBaseUrl('https://redis.default.svc.cluster.local').ok).toBe(false);
     expect(validateNotifuseBaseUrl('https://[fd00:ec2::254]').ok).toBe(false);
+    expect(validateNotifuseBaseUrl('https://[fc00::1]').ok).toBe(false);
+    expect(
+      validateNotifuseBaseUrl('http://localhost:18081', { allowLocalHosts: false }).ok,
+    ).toBe(false);
   });
 });
 
@@ -103,5 +115,13 @@ describe('readNotifuseConfig & URL builders', () => {
         'http://localhost:18081/console/workspace/demo/transactional-notifications?notification=welcome_email',
       );
     }
+
+    const selfTargeted = readNotifuseConfig({
+      NOTIFUSE_API_URL: 'https://crm.acme.com/api',
+      NOTIFUSE_WORKSPACE_ID: 'demo',
+      NOTIFUSE_API_KEY: 'secret-key',
+      TWENTY_API_URL: 'https://crm.acme.com',
+    });
+    expect(selfTargeted.configured).toBe(false);
   });
 });

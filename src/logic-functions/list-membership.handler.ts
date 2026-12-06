@@ -6,8 +6,9 @@ import {
 } from 'twenty-sdk/logic-function';
 
 import {
-  assertAuthenticatedUser,
+  assertPersonUpdatePermission,
   HttpRouteError,
+  type PersonUpdateMetadataClientLike,
 } from 'src/auth/authorize';
 import { LIST_MEMBERSHIP_WORKER_UNIVERSAL_IDENTIFIER } from 'src/constants/universal-identifiers';
 import { NotifuseApiError, NotifuseClient } from 'src/notifuse/client';
@@ -76,6 +77,7 @@ export interface ListMembershipDeps {
   querySelectedPeople: DelegatedPeopleQueryFn;
   reader: TwentySyncReader;
   enqueueJobs: EnqueueJobsFn;
+  metadataClient?: PersonUpdateMetadataClientLike;
   createClient?: (config: NotifuseRuntimeConfig) => NotifuseClient;
   now?: () => number;
 }
@@ -309,7 +311,7 @@ export const handleListMembershipRoute = async (
   event: RoutePayload,
   deps: ListMembershipDeps,
 ) => {
-  assertAuthenticatedUser(event);
+  await assertPersonUpdatePermission(event, deps.metadataClient);
 
   const body = (event.body ?? {}) as ListMembershipRequestBody;
   if (body.action !== 'subscribe' && body.action !== 'remove') {

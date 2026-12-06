@@ -2,6 +2,7 @@ import { Response as LogicResponse, type RoutePayload } from 'twenty-sdk/logic-f
 import { describe, expect, it, vi } from 'vitest';
 
 import { HttpRouteError } from 'src/auth/authorize';
+import { PERSON_OBJECT_UNIVERSAL_IDENTIFIER } from 'src/constants/universal-identifiers';
 import { handleContactOverviewRoute } from 'src/logic-functions/contact-overview.route';
 import { handleCreateListRoute } from 'src/logic-functions/create-list.route';
 import {
@@ -73,6 +74,60 @@ const nonAdminMetadataClient = {
   query: vi.fn().mockResolvedValue({
     currentUser: {
       currentUserWorkspace: { permissionFlags: [] },
+    },
+  }),
+};
+
+const personEditorMetadataClient = {
+  query: vi.fn().mockResolvedValue({
+    currentUser: {
+      currentUserWorkspace: {
+        permissionFlags: [],
+        objectRecordsPermissions: [
+          {
+            objectMetadataId: 'obj-person',
+            canUpdateAllRecords: true,
+            rowLevelRecordsPermissions: [],
+          },
+        ],
+      },
+    },
+    objects: {
+      edges: [
+        {
+          node: {
+            id: 'obj-person',
+            universalIdentifier: PERSON_OBJECT_UNIVERSAL_IDENTIFIER,
+          },
+        },
+      ],
+    },
+  }),
+};
+
+const readOnlyViewerMetadataClient = {
+  query: vi.fn().mockResolvedValue({
+    currentUser: {
+      currentUserWorkspace: {
+        permissionFlags: [],
+        objectRecordsPermissions: [
+          {
+            objectMetadataId: 'obj-person',
+            canUpdateAllRecords: false,
+            rowLevelRecordsPermissions: [],
+          },
+        ],
+      },
+    },
+    objects: {
+      edges: [
+        {
+          node: {
+            id: 'obj-person',
+            universalIdentifier: PERSON_OBJECT_UNIVERSAL_IDENTIFIER,
+          },
+        },
+      ],
     },
   }),
 };
@@ -287,11 +342,23 @@ describe('contact-overview and unsubscribe routes', () => {
       updateContactListStatus,
     } as unknown as NotifuseClient;
 
+    const forbiddenViewer = (await handleUnsubscribeRoute(
+      makeRouteEvent({ personId: PERSON_UUID, all: true }),
+      {
+        env: BASE_ENV,
+        coreClient: personClient,
+        metadataClient: readOnlyViewerMetadataClient,
+        createClient: () => mockClient,
+      },
+    )) as LogicResponse;
+    expect(forbiddenViewer.status).toBe(403);
+
     const res = await handleUnsubscribeRoute(
       makeRouteEvent({ personId: PERSON_UUID, all: true }),
       {
         env: BASE_ENV,
         coreClient: personClient,
+        metadataClient: personEditorMetadataClient,
         createClient: () => mockClient,
       },
     );
@@ -321,6 +388,20 @@ describe('send-transactional, lists, and transactional-list routes', () => {
       .mockResolvedValue({ messageId: 'msg-42', success: true });
     const mockClient = { sendTransactional } as unknown as NotifuseClient;
 
+    await expect(
+      sendTransactionalForAuthorizedPerson(
+        makeRouteEvent({
+          personId: PERSON_UUID,
+          notificationId: 'welcome',
+          requestId: 'req_abc123',
+        }),
+        {
+          env: BASE_ENV,
+          metadataClient: readOnlyViewerMetadataClient,
+        },
+      ),
+    ).rejects.toMatchObject({ status: 403 });
+
     const res = await sendTransactionalForAuthorizedPerson(
       makeRouteEvent({
         personId: PERSON_UUID,
@@ -330,6 +411,7 @@ describe('send-transactional, lists, and transactional-list routes', () => {
       }),
       {
         env: BASE_ENV,
+        metadataClient: personEditorMetadataClient,
         coreClient: {
           query: vi.fn().mockResolvedValue({
             person: {
@@ -341,6 +423,30 @@ describe('send-transactional, lists, and transactional-list routes', () => {
         createClient: () => mockClient,
       },
     );
+
+    await expect(
+      sendTransactionalForAuthorizedPerson(
+        makeRouteEvent({
+          personId: PERSON_UUID,
+          notificationId: 'welcome',
+          requestId: 'req_abc123',
+          data: { huge: 'x'.repeat(40_000) },
+        }),
+        {
+          env: BASE_ENV,
+          metadataClient: personEditorMetadataClient,
+          coreClient: {
+            query: vi.fn().mockResolvedValue({
+              person: {
+                id: PERSON_UUID,
+                emails: { primaryEmail: 'alice@example.com' },
+              },
+            }),
+          },
+          createClient: () => mockClient,
+        },
+      ),
+    ).rejects.toMatchObject({ status: 400 });
 
     expect(sendTransactional).toHaveBeenCalledWith({
       notificationId: 'welcome',
@@ -439,6 +545,25 @@ describe('list-membership route and worker', () => {
       endCursor: null,
     });
 
+    await expect(
+      handleListMembershipRoute(
+        makeRouteEvent({
+          action: 'subscribe',
+          listId: 'doiList',
+          filter: { id: { in: ['p-1', 'p-2'] } },
+          preview: true,
+        }),
+        {
+          env: BASE_ENV,
+          querySelectedPeople,
+          reader: makeReader(),
+          enqueueJobs: vi.fn(),
+          metadataClient: readOnlyViewerMetadataClient,
+          createClient: () => mockClient,
+        },
+      ),
+    ).rejects.toMatchObject({ status: 403 });
+
     const preview = await handleListMembershipRoute(
       makeRouteEvent({
         action: 'subscribe',
@@ -451,6 +576,7 @@ describe('list-membership route and worker', () => {
         querySelectedPeople,
         reader: makeReader(),
         enqueueJobs: vi.fn(),
+        metadataClient: personEditorMetadataClient,
         createClient: () => mockClient,
       },
     );
@@ -476,6 +602,7 @@ describe('list-membership route and worker', () => {
           querySelectedPeople,
           reader: makeReader(),
           enqueueJobs: vi.fn(),
+          metadataClient: personEditorMetadataClient,
           createClient: () => mockClient,
         },
       ),
@@ -526,6 +653,7 @@ describe('list-membership route and worker', () => {
         querySelectedPeople,
         reader: makeReader(),
         enqueueJobs: vi.fn(),
+        metadataClient: personEditorMetadataClient,
         createClient: () => mockClient,
       },
     );
@@ -575,6 +703,7 @@ describe('list-membership route and worker', () => {
         querySelectedPeople,
         reader: makeReader(),
         enqueueJobs,
+        metadataClient: personEditorMetadataClient,
         createClient: () => mockClient,
         now: () => 1_700_000_000_000,
       },

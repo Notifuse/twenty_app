@@ -50,4 +50,33 @@ describe('mapping-schema', () => {
     expect(fields.usesCompany).toBe(true);
     expect(fields.usesOpportunities).toBe(true);
   });
+
+  it('rejects __proto__, constructor, and prototype in source paths and jsonAttributes keys', () => {
+    expect(
+      validateFieldMapping({
+        ...DEFAULT_FIELD_MAPPING,
+        native: {
+          first_name: { object: 'person', path: '__proto__.polluted' },
+        },
+      }).ok,
+    ).toBe(false);
+
+    expect(
+      validateFieldMapping({
+        ...DEFAULT_FIELD_MAPPING,
+        native: {
+          first_name: { object: 'person', path: 'name.constructor' },
+        },
+      }).ok,
+    ).toBe(false);
+
+    expect(
+      validateFieldMapping({
+        ...DEFAULT_FIELD_MAPPING,
+        jsonAttributes: [
+          { key: '__proto__', source: { object: 'person', path: 'jobTitle' } },
+        ],
+      }).ok,
+    ).toBe(false);
+  });
 });

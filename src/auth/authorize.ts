@@ -2,6 +2,7 @@ import { CoreApiClient } from 'twenty-client-sdk/core';
 import { MetadataApiClient } from 'twenty-client-sdk/metadata';
 import { Response, type RoutePayload } from 'twenty-sdk/logic-function';
 
+import { PERSON_OBJECT_UNIVERSAL_IDENTIFIER } from 'src/constants/universal-identifiers';
 import { NotifuseApiError } from 'src/notifuse/client';
 
 const UUID_REGEX =
@@ -100,6 +101,123 @@ export const assertWorkspaceAdmin = async (
   }
 };
 
+export interface PersonUpdateMetadataClientLike {
+  query: (selection: {
+    currentUser: {
+      currentUserWorkspace: {
+        permissionFlags: true;
+        objectRecordsPermissions: {
+          objectMetadataId: true;
+          canUpdateAllRecords: true;
+          rowLevelRecordsPermissions: {
+            canUpdateRecords: true;
+          };
+        };
+      };
+    };
+    objects: {
+      __args: {
+        filter: { universalIdentifier: { eq: string } };
+        paging: { first: number };
+      };
+      edges: {
+        node: {
+          id: true;
+          universalIdentifier: true;
+        };
+      };
+    };
+  }) => Promise<{
+    currentUser?: {
+      currentUserWorkspace?: {
+        permissionFlags?: string[] | null;
+        objectRecordsPermissions?: Array<{
+          objectMetadataId: string;
+          canUpdateAllRecords?: boolean | null;
+          rowLevelRecordsPermissions?: Array<{
+            canUpdateRecords?: boolean | null;
+          }> | null;
+        }> | null;
+      } | null;
+    } | null;
+    objects?: {
+      edges?: Array<{
+        node?: { id?: string | null; universalIdentifier?: string | null } | null;
+      }> | null;
+    } | null;
+  }>;
+}
+
+export const assertPersonUpdatePermission = async (
+  event: Pick<RoutePayload, 'userWorkspaceId'>,
+  metadataClient: PersonUpdateMetadataClientLike = new MetadataApiClient() as unknown as PersonUpdateMetadataClientLike,
+): Promise<void> => {
+  assertAuthenticatedUser(event);
+
+  let flags: string[] = [];
+  let objectPermissions: Array<{
+    objectMetadataId: string;
+    canUpdateAllRecords?: boolean | null;
+    rowLevelRecordsPermissions?: Array<{
+      canUpdateRecords?: boolean | null;
+    }> | null;
+  }> = [];
+  let personObjectId: string | null = null;
+
+  try {
+    const result = await metadataClient.query({
+      currentUser: {
+        currentUserWorkspace: {
+          permissionFlags: true,
+          objectRecordsPermissions: {
+            objectMetadataId: true,
+            canUpdateAllRecords: true,
+            rowLevelRecordsPermissions: {
+              canUpdateRecords: true,
+            },
+          },
+        },
+      },
+      objects: {
+        __args: {
+          filter: {
+            universalIdentifier: { eq: PERSON_OBJECT_UNIVERSAL_IDENTIFIER },
+          },
+          paging: { first: 1 },
+        },
+        edges: {
+          node: {
+            id: true,
+            universalIdentifier: true,
+          },
+        },
+      },
+    });
+    flags = result.currentUser?.currentUserWorkspace?.permissionFlags ?? [];
+    objectPermissions =
+      result.currentUser?.currentUserWorkspace?.objectRecordsPermissions ?? [];
+    personObjectId = result.objects?.edges?.[0]?.node?.id ?? null;
+  } catch {
+    throw new HttpRouteError(403, 'Permission to update People records is required');
+  }
+
+  if (flags.some((flag) => flag === 'APPLICATIONS' || flag === 'WORKSPACE_APPS')) {
+    return;
+  }
+
+  const personPerm = personObjectId
+    ? objectPermissions.find((perm) => perm.objectMetadataId === personObjectId)
+    : undefined;
+  const canUpdatePerson = Boolean(
+    personPerm?.canUpdateAllRecords ||
+      personPerm?.rowLevelRecordsPermissions?.some((rule) => rule.canUpdateRecords),
+  );
+
+  if (!canUpdatePerson) {
+    throw new HttpRouteError(403, 'Permission to update People records is required');
+  }
+};
+
 export const resolveAuthorizedPerson = async (
   event: Pick<RoutePayload, 'userWorkspaceId'>,
   personId: unknown,
@@ -160,7 +278,6 @@ export const toErrorResponse = (err: unknown): Response => {
       { status },
     );
   }
-  const message =
-    err instanceof Error ? err.message : 'Unexpected server error';
-  return new Response({ error: message }, { status: 500 });
+  console.error('Unhandled Notifuse route error:', err);
+  return new Response({ error: 'Unexpected server error' }, { status: 500 });
 };

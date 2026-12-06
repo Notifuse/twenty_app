@@ -3,6 +3,7 @@ import {
   type NotifuseTrackingConsent,
 } from 'src/notifuse/types';
 import {
+  FORBIDDEN_PROTOTYPE_KEYS,
   type FieldMappingConfig,
   type FieldSourceRef,
   type NotifuseNativeField,
@@ -79,7 +80,13 @@ const getByDotPath = (
   const segments = path.split('.');
   let current: unknown = obj;
   for (const segment of segments) {
-    if (current === null || current === undefined || typeof current !== 'object') {
+    if (
+      current === null ||
+      current === undefined ||
+      typeof current !== 'object' ||
+      FORBIDDEN_PROTOTYPE_KEYS.has(segment) ||
+      !Object.prototype.hasOwnProperty.call(current, segment)
+    ) {
       return undefined;
     }
     current = (current as Record<string, unknown>)[segment];
@@ -383,10 +390,16 @@ export const mapPersonToNotifuseContact = (
     const jsonObj: Record<string, unknown> = {};
 
     for (const attr of config.jsonAttributes) {
+      if (FORBIDDEN_PROTOTYPE_KEYS.has(attr.key)) continue;
       const rawValue = resolveSourceValue(attr.source, person, company);
       const jsonVal = toJsonAttributeValue(rawValue);
       if (jsonVal !== undefined) {
-        jsonObj[attr.key] = jsonVal;
+        Object.defineProperty(jsonObj, attr.key, {
+          value: jsonVal,
+          enumerable: true,
+          writable: true,
+          configurable: true,
+        });
       }
     }
 

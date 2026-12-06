@@ -2,6 +2,14 @@
 
 All notable changes to this application are documented in this file.
 
+## 1.1.4 (2026-12-06)
+
+- Hardened `NOTIFUSE_API_URL` and `NOTIFUSE_CONSOLE_URL` validation against private RFC 1918, CGNAT, ULA, IPv4-mapped IPv6, internal domain suffixes, and self-targeted Twenty origins, and added post-DNS resolution checks against DNS rebinding in `NotifuseClient`.
+- Enforced `Person` update permissions (`assertPersonUpdatePermission`) on mutation routes (`/s/notifuse/send-email`, `/s/notifuse/unsubscribe`, `/s/notifuse/list-membership`), added a 32 KB payload bound and strict `notificationId` validation on `/s/notifuse/send-email`, and masked internal 500 error details in `toErrorResponse`.
+- Hardened the email preview CSS/HTML sanitizer (`sanitizeCssText` / `sanitizeImageUrl`) against leading-zero and multiline CSS-escaped `@import` rules, escaped legacy CSS functions/properties, and cleartext `http://` images.
+- Blocked `__proto__`, `constructor`, and `prototype` segments in contact field mappings and validated IDs/timestamps interpolated into Twenty REST filter queries.
+- Pinned all GitHub Actions to commit SHAs, added a protected `production` environment check (`TWENTY_DEPLOY_API_URL`) to `cd.yml`, added Dependabot updates for GitHub Actions, and added `.npmignore` to exclude CI/test files from npm tarballs.
+
 ## 1.1.3 (2026-12-06)
 
 - Tightened `README.md` prose across Features, Setup, Privacy and security, Pricing, and Support.

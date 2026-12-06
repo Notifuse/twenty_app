@@ -90,6 +90,11 @@ const SCALAR_FIELD_SET = new Set<string>(NOTIFUSE_SCALAR_CUSTOM_FIELDS);
 const JSON_SLOT_SET = new Set<string>(NOTIFUSE_JSON_SLOTS);
 const VALID_PATH_REGEX = /^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*){0,3}$/;
 const VALID_JSON_KEY_REGEX = /^[A-Za-z_][A-Za-z0-9_.-]{0,63}$/;
+export const FORBIDDEN_PROTOTYPE_KEYS: ReadonlySet<string> = new Set([
+  '__proto__',
+  'constructor',
+  'prototype',
+]);
 
 export const DEFAULT_FIELD_MAPPING: FieldMappingConfig = {
   version: 1,
@@ -141,7 +146,11 @@ const validateSourceRef = (raw: unknown, label: string): FieldSourceRef | string
   if (typeof rec.path !== 'string' || !VALID_PATH_REGEX.test(rec.path.trim())) {
     return `${label}: invalid source.path`;
   }
-  return { object: rec.object, path: rec.path.trim() };
+  const trimmedPath = rec.path.trim();
+  if (trimmedPath.split('.').some((segment) => FORBIDDEN_PROTOTYPE_KEYS.has(segment))) {
+    return `${label}: forbidden prototype segment in source.path`;
+  }
+  return { object: rec.object, path: trimmedPath };
 };
 
 export const validateFieldMapping = (raw: unknown): MappingValidationResult => {
@@ -222,7 +231,8 @@ export const validateFieldMapping = (raw: unknown): MappingValidationResult => {
       const entryObj = entry as Record<string, unknown>;
       if (
         typeof entryObj.key !== 'string' ||
-        !VALID_JSON_KEY_REGEX.test(entryObj.key.trim())
+        !VALID_JSON_KEY_REGEX.test(entryObj.key.trim()) ||
+        FORBIDDEN_PROTOTYPE_KEYS.has(entryObj.key.trim())
       ) {
         return {
           ok: false,
