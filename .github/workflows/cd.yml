@@ -32,7 +32,7 @@ jobs:
           esac
 
       - name: Checkout
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Deploy
         uses: twentyhq/twenty/.github/actions/deploy-twenty-app@3e8fd895ef43b9b81a8b09bbd970ff4700a2e63d # twenty/v2.65.0
