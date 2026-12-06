@@ -71,7 +71,6 @@ jobs:
       - name: Publish to npm
         # Uncomment if publishing from a private source repo: npm rejects
         # OIDC provenance for private repos.
-        env:
-          NPM_CONFIG_LOGLEVEL: verbose
+        # env:
         #   TWENTY_APP_PUBLISH_DISABLE_PROVENANCE: 'true'
         run: twenty app publish

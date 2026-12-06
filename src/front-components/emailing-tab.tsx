@@ -1,3 +1,5 @@
+import 'twenty-ui/style.css';
+
 import { useCallback, useEffect, useState } from 'react';
 import { RestApiClient } from 'twenty-client-sdk/rest';
 import {

@@ -1,3 +1,5 @@
+import 'twenty-ui/style.css';
+
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { CoreApiClient } from 'twenty-client-sdk/core';
 import { RestApiClient } from 'twenty-client-sdk/rest';
@@ -295,7 +297,7 @@ const SendEmail = () => {
             alignItemWithTrigger={false}
             collisionAvoidance={{ side: 'flip', align: 'shift', fallbackAxisSide: 'none' }}
           >
-            <Select.Popup style={{ maxWidth: '100%' }}>
+            <Select.Popup style={{ maxWidth: '100%', maxHeight: 280 }}>
               {notificationItems.map(({ value, label }) => (
                 <Select.Item key={value} value={value}>
                   <Select.ItemText>{label}</Select.ItemText>

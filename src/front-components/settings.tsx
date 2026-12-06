@@ -1,3 +1,5 @@
+import 'twenty-ui/style.css';
+
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { MetadataApiClient } from 'twenty-client-sdk/metadata';
 import { RestApiClient } from 'twenty-client-sdk/rest';
@@ -1387,7 +1389,7 @@ const Settings = () => {
                         fallbackAxisSide: 'none',
                       }}
                     >
-                      <Select.Popup style={{ maxWidth: '100%' }}>
+                      <Select.Popup style={{ maxWidth: '100%', maxHeight: 280 }}>
                         {twentyItems.map((item) => (
                           <Select.Item key={item.value} value={item.value}>
                             <Select.ItemText>{item.label}</Select.ItemText>
@@ -1432,7 +1434,7 @@ const Settings = () => {
                         fallbackAxisSide: 'none',
                       }}
                     >
-                      <Select.Popup style={{ maxWidth: '100%' }}>
+                      <Select.Popup style={{ maxWidth: '100%', maxHeight: 280 }}>
                         {notifuseItems.map((item) => (
                           <Select.Item key={item.value} value={item.value}>
                             <Select.ItemText>{item.label}</Select.ItemText>
@@ -1508,7 +1510,7 @@ const Settings = () => {
                           fallbackAxisSide: 'none',
                         }}
                       >
-                        <Select.Popup style={{ maxWidth: '100%' }}>
+                        <Select.Popup style={{ maxWidth: '100%', maxHeight: 280 }}>
                           {listSyncModeItems.map((item) => (
                             <Select.Item key={item.value} value={item.value}>
                               <Select.ItemText>{item.label}</Select.ItemText>
@@ -2005,7 +2007,7 @@ const Settings = () => {
                       fallbackAxisSide: 'none',
                     }}
                   >
-                    <Select.Popup style={{ maxWidth: '100%' }}>
+                    <Select.Popup style={{ maxWidth: '100%', maxHeight: 280 }}>
                       {sourceFieldItems.map((item) => (
                         <Select.Item key={item.value} value={item.value}>
                           <Select.ItemText>{item.label}</Select.ItemText>
@@ -2056,7 +2058,7 @@ const Settings = () => {
                 fallbackAxisSide: 'none',
               }}
             >
-              <Select.Popup style={{ maxWidth: '100%' }}>
+              <Select.Popup style={{ maxWidth: '100%', maxHeight: 280 }}>
                 {jsonSlotItems.map((item) => (
                   <Select.Item key={item.value} value={item.value}>
                     <Select.ItemText>{item.label}</Select.ItemText>
@@ -2127,7 +2129,7 @@ const Settings = () => {
                           fallbackAxisSide: 'none',
                         }}
                       >
-                        <Select.Popup style={{ maxWidth: '100%' }}>
+                        <Select.Popup style={{ maxWidth: '100%', maxHeight: 280 }}>
                           {sourceFieldItems
                             .filter((i) => i.value !== UNMAPPED_VALUE)
                             .map((item) => (
@@ -2411,7 +2413,7 @@ const Settings = () => {
                       fallbackAxisSide: 'none',
                     }}
                   >
-                    <Select.Popup style={{ maxWidth: '100%' }}>
+                    <Select.Popup style={{ maxWidth: '100%', maxHeight: 280 }}>
                       {sourceFieldItems.map((item) => (
                         <Select.Item key={item.value} value={item.value}>
                           <Select.ItemText>{item.label}</Select.ItemText>

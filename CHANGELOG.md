@@ -2,6 +2,11 @@
 
 All notable changes to this application are documented in this file.
 
+## 1.0.2 (2026-12-06)
+
+- Imported `twenty-ui/style.css` in all 8 front components so `twenty-ui` CSS Module classes (`Select`, `Switch`, `Tag`, `Checkbox`, `Input`, buttons) always render consistently across newer Twenty server versions (such as `2.68+`) in both light and dark themes.
+- Capped `Select.Popup` max height (`280px`) with scrolling so long field mapping lists stay compact inside Settings and Side Panels.
+
 ## 1.0.1 (2026-12-05)
 
 - Shorter README with cover image, CI/Codecov badges, and direct link to the Twenty integration documentation.
