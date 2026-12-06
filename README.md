@@ -3,42 +3,42 @@
 [![CI](https://github.com/Notifuse/twenty_app/actions/workflows/ci.yml/badge.svg)](https://github.com/Notifuse/twenty_app/actions/workflows/ci.yml)
 [![codecov](https://codecov.io/gh/Notifuse/twenty_app/graph/badge.svg)](https://codecov.io/gh/Notifuse/twenty_app)
 
-Official [Notifuse](https://www.notifuse.com) app for [Twenty CRM](https://twenty.com) (`twenty-sdk@2.65.0`). [Read the documentation](https://www.notifuse.com/docs/integrations/twenty-app/).
+Official [Notifuse](https://www.notifuse.com) app for [Twenty CRM](https://twenty.com) (`twenty-sdk@2.65.0`). [Read the docs](https://www.notifuse.com/docs/integrations/twenty-app/).
 
 ![Notifuse for Twenty](.github/cover.png)
 
 ## Features
 
-- Sync People, Companies, and Opportunity aggregates from Twenty to Notifuse (one-way, off by default).
-- Map Twenty mailing lists to Notifuse lists (`Add only` or `Add and remove`), or create a Notifuse list in one click.
-- View live list memberships, recent emails, and web analytics visits on each Person under the Emailing tab, with one-click unsubscribe.
-- Log Notifuse email events (`sent`, `bounced`, `complained`, `unsubscribed`, `failed`, and optional `opened`/`clicked`) in the Contact Timeline.
-- Preview sent emails as well as broadcast and transactional templates in Twenty's Side Panel (HTML or plain text, desktop or mobile, A/B variations and translations) without triggering open or click tracking.
-- Run Notifuse actions from Twenty Workflows (admin opt-in): send transactional emails, track custom events, or subscribe contacts to a list.
-- Bulk subscribe/remove contacts and send transactional emails from `Cmd+K`, or inspect broadcasts, preview templates, and copy list/notification IDs from the Notifuse sidebar page.
-- Available in 6 languages: `en`, `fr-FR`, `de-DE`, `es-ES`, `it-IT`, and `pt-BR`.
+- Sync People, Companies, and Opportunity aggregates one-way from Twenty to Notifuse (off by default).
+- Map Twenty mailing lists to Notifuse lists (`Add only` or `Add and remove`), or create a Notifuse list from Settings.
+- View list memberships, recent emails, and site visits under each Person's Emailing tab, with one-click unsubscribe.
+- Log email events (`sent`, `bounced`, `complained`, `unsubscribed`, `failed`, plus optional `opened` and `clicked`) on the Contact Timeline.
+- Preview sent emails and broadcast or transactional templates in Twenty's Side Panel (HTML or plain text, desktop or mobile, A/B variations, and translations) with open and click tracking disabled.
+- Trigger Notifuse actions from Twenty Workflows (admin opt-in) or `Cmd+K`, and copy list or notification IDs from the Notifuse sidebar page.
+- Translated into `en`, `fr-FR`, `de-DE`, `es-ES`, `it-IT`, and `pt-BR`.
 
 ## Setup
 
 1. Open **Settings › Notifuse** in Twenty as a workspace admin.
 2. Enter your Notifuse API URL, Workspace ID, and API key, then click **Test connection**.
-3. Configure your field mapping, list mappings, timeline events, or workflow actions and save.
+3. Pick your field mappings, list rules, timeline events, or workflow actions and save.
 
-Local dev instructions are in [SETUP.md](SETUP.md).
+Local dev setup is in [SETUP.md](SETUP.md).
 
-## Security & Privacy
+## Privacy and security
 
-- **Permissions:** Read-only access to CRM objects (`Person`, `Company`, `Opportunity`, `messageList`, `messageListMember`), plus read/create on the app's own timeline activity types. API keys are stored as encrypted secret variables; changing the API URL clears the saved key.
-- **Data leaving Twenty:** Only the fields you explicitly map in Settings, along with email addresses and variables passed to list actions, transactional sends, or workflow actions, are sent directly to your configured Notifuse instance (`NOTIFUSE_API_URL`). No AI provider or third-party proxy is used.
-- **Retention & deletion:** Synced contact data follows the retention policy of your Notifuse workspace (Notifuse retains opt-out records for 3 years). Moving a Person to trash in Twenty never deletes the Notifuse contact. Contacts can be deleted directly in Notifuse, or automatically on permanent deletion in Twenty if you enable that setting (matching `external_id` required).
+The app has read-only access to `Person`, `Company`, `Opportunity`, `messageList`, and `messageListMember`, plus read/create on its own timeline activity types. Twenty stores the API key as an encrypted secret and clears it if you change the API URL.
+
+Only the fields you map in Settings, plus the email addresses and variables used by list, transactional, or workflow actions, leave Twenty. They go straight to your configured Notifuse server (`NOTIFUSE_API_URL`) with no AI provider or third-party proxy in between.
+
+Data retention follows your Notifuse workspace settings (Notifuse keeps opt-out records for 3 years). Trashing a Person in Twenty leaves the Notifuse contact intact. You can delete contacts in Notifuse directly, or turn on permanent-deletion sync in Settings (requires a matching `external_id`).
 
 ## Pricing
 
-- This Twenty app is free and open-source (MIT license) with no paid add-ons or Twenty credit charges.
-- Requires a Notifuse instance. Self-hosted Notifuse Community Edition is free; paid tiers and managed plans are listed at [notifuse.com/pricing](https://www.notifuse.com/pricing/).
+The Twenty app is free and open source (MIT) with no in-app billing or Twenty credit charges. It connects to a Notifuse instance: self-hosted Community Edition is free, and paid plans are at [notifuse.com/pricing](https://www.notifuse.com/pricing/).
 
-## Support & Links
+## Support
 
-For setup guides or bug reports, see the [documentation](https://www.notifuse.com/docs/integrations/twenty-app/) or open an issue on [GitHub](https://github.com/Notifuse/twenty_app/issues).
+For setup help or bug reports, read the [docs](https://www.notifuse.com/docs/integrations/twenty-app/) or open an issue on [GitHub](https://github.com/Notifuse/twenty_app/issues).
 
-[Website](https://www.notifuse.com) · [Pricing](https://www.notifuse.com/pricing/) · [Docs](https://www.notifuse.com/docs/integrations/twenty-app/) · [Issues](https://github.com/Notifuse/twenty_app/issues) · [Changelog](CHANGELOG.md) · [License (MIT)](LICENSE)
+[Website](https://www.notifuse.com) · [Pricing](https://www.notifuse.com/pricing/) · [Docs](https://www.notifuse.com/docs/integrations/twenty-app/) · [Issues](https://github.com/Notifuse/twenty_app/issues) · [Changelog](CHANGELOG.md) · [MIT License](LICENSE)

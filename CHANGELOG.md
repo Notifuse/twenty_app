@@ -2,6 +2,10 @@
 
 All notable changes to this application are documented in this file.
 
+## 1.1.3 (2026-12-06)
+
+- Tightened `README.md` prose across Features, Setup, Privacy and security, Pricing, and Support.
+
 ## 1.1.2 (2026-12-06)
 
 - Added Privacy, Pricing, and Support details to `README.md` to match the Twenty Marketplace review checklist, and documented broadcast and transactional template previews.
