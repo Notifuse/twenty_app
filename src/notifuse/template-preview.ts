@@ -1,4 +1,5 @@
 import {
+  type NotifuseBroadcast,
   type NotifuseCompileTemplateRequest,
   type NotifuseEmailTemplate,
   type NotifuseRawMessageHistory,
@@ -112,27 +113,110 @@ export const resolveEmailTemplate = (
   };
 };
 
+export interface BroadcastTemplateVariation {
+  variationName: string;
+  templateId: string;
+  isWinner: boolean;
+}
+
+export interface AvailableTemplateLanguage {
+  code: string;
+  isDefault: boolean;
+}
+
+/**
+ * Extracts deduplicated email template variations from a Notifuse broadcast,
+ * including its winning_template if present.
+ */
+export const extractBroadcastVariations = (
+  broadcast: NotifuseBroadcast,
+): BroadcastTemplateVariation[] => {
+  const winner = broadcast.winning_template?.trim() || '';
+  const seen = new Set<string>();
+  const variations: BroadcastTemplateVariation[] = [];
+
+  for (const variation of broadcast.test_settings?.variations ?? []) {
+    const templateId = variation.template_id?.trim() || '';
+    if (!templateId || seen.has(templateId)) continue;
+    seen.add(templateId);
+    variations.push({
+      variationName: variation.variation_name?.trim() || templateId,
+      templateId,
+      isWinner: winner !== '' && winner === templateId,
+    });
+  }
+
+  if (winner && !seen.has(winner)) {
+    variations.unshift({
+      variationName: winner,
+      templateId: winner,
+      isWinner: true,
+    });
+  }
+
+  return variations;
+};
+
+/**
+ * Resolves the default template ID to preview for a broadcast:
+ * winning_template takes precedence, otherwise the first configured variation.
+ */
+export const resolveDefaultBroadcastTemplateId = (
+  broadcast: NotifuseBroadcast,
+): string | null => {
+  const winner = broadcast.winning_template?.trim();
+  if (winner) return winner;
+  const variations = extractBroadcastVariations(broadcast);
+  return variations[0]?.templateId ?? null;
+};
+
+/**
+ * Lists selectable email languages for a template preview.
+ * Returns an empty list when the template has no email translations so single-language
+ * templates do not display a redundant language switcher.
+ */
+export const listAvailableTemplateLanguages = (
+  template: NotifuseTemplate,
+  defaultLanguage: string,
+): AvailableTemplateLanguage[] => {
+  const normalizedDefault = defaultLanguage.trim();
+  const translationCodes = Object.entries(template.translations ?? {})
+    .filter(
+      ([lang, translation]) =>
+        lang.trim().length > 0 &&
+        lang.trim() !== normalizedDefault &&
+        Boolean(translation?.email),
+    )
+    .map(([lang]) => lang.trim())
+    .sort((a, b) => a.localeCompare(b));
+
+  if (translationCodes.length === 0) {
+    return [];
+  }
+
+  return [
+    { code: normalizedDefault, isDefault: true },
+    ...translationCodes.map((code) => ({ code, isDefault: false })),
+  ];
+};
+
 export type BuildCompilePayloadResult =
   | { ok: true; payload: NotifuseCompileTemplateRequest }
   | { ok: false; reason: 'missing_content' | 'invalid_tree' | 'too_large' };
 
-export const buildCompileTemplatePayload = (params: {
+const buildCompilePayloadCore = (params: {
   workspaceId: string;
   email: NotifuseEmailTemplate | undefined;
-  message: NotifuseRawMessageHistory;
+  rawData: Record<string, unknown>;
+  subjectOverride?: string;
+  subjectPreviewOverride?: string;
 }): BuildCompilePayloadResult => {
-  const { workspaceId, email, message } = params;
+  const { workspaceId, email, rawData, subjectOverride, subjectPreviewOverride } = params;
   if (!email) {
     return { ok: false, reason: 'missing_content' };
   }
 
   const isCodeMode = email.editor_mode === 'code';
-  const rawData =
-    message.message_data?.data &&
-    typeof message.message_data.data === 'object' &&
-    !Array.isArray(message.message_data.data)
-      ? message.message_data.data
-      : {};
 
   // Always blank the live open-tracking pixel URL so previewing never records an open.
   const testData: Record<string, unknown> = {
@@ -140,12 +224,9 @@ export const buildCompileTemplatePayload = (params: {
     tracking_opens_url: '',
   };
 
-  const subject =
-    message.channel_options?.subject?.trim() || email.subject || undefined;
+  const subject = subjectOverride || email.subject || undefined;
   const subjectPreview =
-    message.channel_options?.subject_preview?.trim() ||
-    email.subject_preview?.trim() ||
-    undefined;
+    subjectPreviewOverride || email.subject_preview?.trim() || undefined;
   const customText = email.text?.trim() ? email.text : undefined;
 
   const payload: NotifuseCompileTemplateRequest = {
@@ -193,4 +274,45 @@ export const buildCompileTemplatePayload = (params: {
   }
 
   return { ok: true, payload };
+};
+
+export const buildCompileTemplatePayload = (params: {
+  workspaceId: string;
+  email: NotifuseEmailTemplate | undefined;
+  message: NotifuseRawMessageHistory;
+}): BuildCompilePayloadResult => {
+  const { workspaceId, email, message } = params;
+  const rawData =
+    message.message_data?.data &&
+    typeof message.message_data.data === 'object' &&
+    !Array.isArray(message.message_data.data)
+      ? message.message_data.data
+      : {};
+
+  return buildCompilePayloadCore({
+    workspaceId,
+    email,
+    rawData,
+    subjectOverride: message.channel_options?.subject?.trim() || undefined,
+    subjectPreviewOverride:
+      message.channel_options?.subject_preview?.trim() || undefined,
+  });
+};
+
+export const buildCompileTemplatePayloadFromTemplate = (params: {
+  workspaceId: string;
+  email: NotifuseEmailTemplate | undefined;
+  testData?: Record<string, unknown> | null;
+}): BuildCompilePayloadResult => {
+  const { workspaceId, email, testData } = params;
+  const rawData =
+    testData && typeof testData === 'object' && !Array.isArray(testData)
+      ? testData
+      : {};
+
+  return buildCompilePayloadCore({
+    workspaceId,
+    email,
+    rawData,
+  });
 };

@@ -1,6 +1,6 @@
 import 'twenty-ui/style.css';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { RestApiClient } from 'twenty-client-sdk/rest';
 import { defineFrontComponent } from 'twenty-sdk/define';
 import {
@@ -55,45 +55,108 @@ const EmailPreviewPanel = () => {
 
   const [data, setData] = useState<EmailPreviewResponse | null>(null);
   const [loading, setLoading] = useState(Boolean(target));
+  const [reloading, setReloading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [contentTab, setContentTab] = useState<PreviewContentTab>('html');
   const [viewport, setViewport] = useState<PreviewViewport>('fit');
+  const [selectedVariationTemplateId, setSelectedVariationTemplateId] =
+    useState<string | null>(null);
+  const [selectedLanguage, setSelectedLanguage] = useState<string | null>(null);
+  const requestSeqRef = useRef(0);
 
-  const load = useCallback(async () => {
-    if (!target) {
-      setLoading(false);
-      setData(null);
+  const load = useCallback(
+    async (options?: {
+      variationTemplateId?: string | null;
+      language?: string | null;
+      soft?: boolean;
+    }) => {
+      const seq = requestSeqRef.current + 1;
+      requestSeqRef.current = seq;
+
+      if (!target) {
+        setLoading(false);
+        setReloading(false);
+        setData(null);
+        setError(null);
+        return;
+      }
+
+      if (options?.soft) {
+        setReloading(true);
+      } else {
+        setLoading(true);
+      }
       setError(null);
-      return;
-    }
+      try {
+        const variationId =
+          options && 'variationTemplateId' in options
+            ? options.variationTemplateId
+            : selectedVariationTemplateId;
+        const lang =
+          options && 'language' in options ? options.language : selectedLanguage;
 
-    setLoading(true);
-    setError(null);
-    try {
-      const payload =
-        target.mode === 'timeline'
-          ? { timelineActivityId: target.timelineActivityId }
-          : { personId: target.personId, messageId: target.messageId };
+        let payload: Record<string, unknown>;
+        if (target.mode === 'timeline') {
+          payload = { timelineActivityId: target.timelineActivityId };
+        } else if (target.mode === 'message') {
+          payload = { personId: target.personId, messageId: target.messageId };
+        } else if (target.mode === 'broadcast') {
+          payload = {
+            broadcastId: target.broadcastId,
+            ...(variationId ? { variationTemplateId: variationId } : {}),
+            ...(lang !== null && lang !== undefined ? { language: lang } : {}),
+          };
+        } else {
+          payload = {
+            notificationId: target.notificationId,
+            ...(lang !== null && lang !== undefined ? { language: lang } : {}),
+          };
+        }
 
-      const res = await new RestApiClient().post<EmailPreviewResponse>(
-        '/s/notifuse/email-preview',
-        payload,
-      );
-      setData(res);
-    } catch (err) {
-      const parsed = parseRouteError(
-        err,
-        t('Failed to load email preview from Notifuse.'),
-      );
-      setError(parsed.message);
-    } finally {
-      setLoading(false);
-    }
-  }, [target, t]);
+        const res = await new RestApiClient().post<EmailPreviewResponse>(
+          '/s/notifuse/email-preview',
+          payload,
+        );
+        if (requestSeqRef.current !== seq) return;
+        setData(res);
+      } catch (err) {
+        if (requestSeqRef.current !== seq) return;
+        const parsed = parseRouteError(
+          err,
+          t('Failed to load email preview from Notifuse.'),
+        );
+        setError(parsed.message);
+      } finally {
+        if (requestSeqRef.current === seq) {
+          setLoading(false);
+          setReloading(false);
+        }
+      }
+    },
+    [target, selectedVariationTemplateId, selectedLanguage, t],
+  );
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    setSelectedVariationTemplateId(null);
+    setSelectedLanguage(null);
+    setContentTab('html');
+    setViewport('fit');
+    setData(null);
+    void load({ variationTemplateId: null, language: null, soft: false });
+    // Only reset and reload when the preview target changes; variation/language switches call load directly.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [target]);
+
+  const handleSelectVariation = (templateId: string) => {
+    setSelectedVariationTemplateId(templateId);
+    setSelectedLanguage(null);
+    void load({ variationTemplateId: templateId, language: null, soft: true });
+  };
+
+  const handleSelectLanguage = (code: string) => {
+    setSelectedLanguage(code);
+    void load({ language: code, soft: true });
+  };
 
   const originLabel = (origin: NotifuseMessageOrigin): string => {
     switch (origin) {
@@ -129,7 +192,10 @@ const EmailPreviewPanel = () => {
     }
   };
 
-  const unavailableMessage = (state: EmailPreviewState): string => {
+  const unavailableMessage = (
+    state: EmailPreviewState,
+    isTemplatePreview: boolean,
+  ): string => {
     switch (state) {
       case 'erased':
         return t(
@@ -142,13 +208,17 @@ const EmailPreviewPanel = () => {
           'Your Notifuse API key does not have permission to read templates (templates:read).',
         );
       case 'template_missing':
-        return t('The template used to send this email is no longer available.');
+        return isTemplatePreview
+          ? t('No email template is available for this item.')
+          : t('The template used to send this email is no longer available.');
       case 'different_workspace':
         return t('Recorded from another Notifuse workspace.');
       case 'not_configured':
         return t('Notifuse connection is not configured.');
       case 'unsupported_channel':
-        return t('Email preview is only available for email messages.');
+        return isTemplatePreview
+          ? t('Email preview is only available for email templates.')
+          : t('Email preview is only available for email messages.');
       case 'too_large':
         return t('This email is too large to render in the preview panel.');
       case 'compile_error':
@@ -196,7 +266,7 @@ const EmailPreviewPanel = () => {
         </div>
         <p style={mutedStyle}>
           {t(
-            'Open a Person timeline activity or the Emailing tab and click Preview to display a sent email here.',
+            'Click Preview on a broadcast, transactional notification, Person timeline activity, or the Emailing tab to display an email here.',
           )}
         </p>
       </div>
@@ -251,11 +321,17 @@ const EmailPreviewPanel = () => {
           {error ?? t('Failed to load email preview from Notifuse.')}
         </div>
         <div>
-          <LightButton onClick={load}>{t('Retry')}</LightButton>
+          <LightButton onClick={() => void load()}>{t('Retry')}</LightButton>
         </div>
       </div>
     );
   }
+
+  const isTemplatePreview = data.previewKind === 'template';
+  const variations = data.variations ?? [];
+  const availableLanguages = data.availableLanguages ?? [];
+  const activeVariationTemplateId =
+    selectedVariationTemplateId ?? data.templateId;
 
   const displaySubject =
     data.subject ||
@@ -288,6 +364,14 @@ const EmailPreviewPanel = () => {
           borderBottom: `1px solid ${theme.border.color.light}`,
         }}
       >
+        {isTemplatePreview &&
+          data.sourceName &&
+          data.sourceName !== displaySubject && (
+            <p style={{ ...mutedStyle, wordBreak: 'break-word' }}>
+              {data.sourceName}
+            </p>
+          )}
+
         <div
           style={{
             fontSize: theme.font.size.md,
@@ -319,19 +403,78 @@ const EmailPreviewPanel = () => {
             flexWrap: 'wrap',
           }}
         >
+          {isTemplatePreview && (
+            <Tag color="blue">{t('Template preview')}</Tag>
+          )}
           {data.currentStatus && (
             <Tag color={STATUS_COLOR[data.currentStatus]}>
               {statusLabel(data.currentStatus)}
             </Tag>
           )}
           {data.origin && <Tag color="gray">{originLabel(data.origin)}</Tag>}
-          {data.language && (
+          {data.language && availableLanguages.length <= 1 && (
             <Tag color="gray">{data.language.toUpperCase()}</Tag>
           )}
           {data.templateDeleted && (
             <Tag color="orange">{t('Deleted template')}</Tag>
           )}
         </div>
+
+        {(variations.length > 1 || availableLanguages.length > 1) && (
+          <div
+            style={{
+              display: 'flex',
+              flexWrap: 'wrap',
+              alignItems: 'center',
+              gap: theme.spacing[2],
+            }}
+          >
+            {variations.length > 1 && (
+              <div style={{ display: 'flex', gap: theme.spacing[1], flexWrap: 'wrap' }}>
+                {variations.map((variation) => {
+                  const active =
+                    activeVariationTemplateId === variation.templateId;
+                  return (
+                    <button
+                      key={variation.templateId}
+                      type="button"
+                      disabled={reloading}
+                      onClick={() => handleSelectVariation(variation.templateId)}
+                      style={segmentButtonStyle(active)}
+                    >
+                      {variation.isWinner
+                        ? t('{name} (Winner)', { name: variation.variationName })
+                        : variation.variationName}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+            {availableLanguages.length > 1 && (
+              <div style={{ display: 'flex', gap: theme.spacing[1], flexWrap: 'wrap' }}>
+                {availableLanguages.map((lang) => {
+                  const active =
+                    selectedLanguage === null || selectedLanguage === ''
+                      ? lang.isDefault
+                      : lang.code === selectedLanguage;
+                  return (
+                    <button
+                      key={lang.isDefault ? '__default__' : lang.code}
+                      type="button"
+                      disabled={reloading}
+                      onClick={() =>
+                        handleSelectLanguage(lang.isDefault ? '' : lang.code)
+                      }
+                      style={segmentButtonStyle(active)}
+                    >
+                      {lang.code ? lang.code.toUpperCase() : t('Default')}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
 
         <div
           style={{
@@ -466,9 +609,13 @@ const EmailPreviewPanel = () => {
           </div>
 
           <p style={mutedStyle}>
-            {t(
-              'Rendered again from the template and message data; Notifuse does not store sent HTML.',
-            )}
+            {reloading
+              ? t('Loading email preview…')
+              : isTemplatePreview
+                ? t('Template preview rendered with sample test data.')
+                : t(
+                    'Rendered again from the template and message data; Notifuse does not store sent HTML.',
+                  )}
           </p>
 
           {contentTab === 'html' ? (
@@ -522,7 +669,11 @@ const EmailPreviewPanel = () => {
               {data.text}
             </pre>
           ) : (
-            <p style={mutedStyle}>{t('This email was sent as HTML only.')}</p>
+            <p style={mutedStyle}>
+              {isTemplatePreview
+                ? t('This template has no plain-text version.')
+                : t('This email was sent as HTML only.')}
+            </p>
           )}
         </div>
       ) : (
@@ -545,7 +696,7 @@ const EmailPreviewPanel = () => {
               lineHeight: 1.45,
             }}
           >
-            {unavailableMessage(data.previewState)}
+            {unavailableMessage(data.previewState, isTemplatePreview)}
           </p>
           {data.compileError && (
             <p style={{ ...mutedStyle, wordBreak: 'break-word' }}>
@@ -554,7 +705,7 @@ const EmailPreviewPanel = () => {
           )}
           {data.previewState === 'unavailable' && (
             <div>
-              <LightButton onClick={load}>{t('Retry')}</LightButton>
+              <LightButton onClick={() => void load()}>{t('Retry')}</LightButton>
             </div>
           )}
         </div>

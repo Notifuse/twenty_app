@@ -326,7 +326,6 @@
   "Notifuse could not render this email template.": "Notifuse non è riuscito a generare il rendering di questo modello email.",
   "Could not load this email preview from Notifuse right now.": "Impossibile caricare l’anteprima di questa email da Notifuse in questo momento.",
   "No email selected": "Nessuna email selezionata",
-  "Open a Person timeline activity or the Emailing tab and click Preview to display a sent email here.": "Apri un’attività della cronologia o la scheda Emailing di una persona e fai clic su Anteprima per visualizzare qui un’email inviata.",
   "Loading email preview…": "Caricamento anteprima email…",
   "Deleted template": "Modello eliminato",
   "To: {email}": "A: {email}",
@@ -354,5 +353,13 @@
   "Copy a list or transactional notification ID to use it in Twenty Workflow actions.": "Copia l’ID di una lista o di una notifica transazionale per usarlo nelle azioni di workflow di Twenty.",
   "Your API key does not have permission to read transactional notifications.": "La chiave API non dispone del permesso per leggere le notifiche transazionali.",
   "No transactional notifications in this workspace yet.": "Nessuna notifica transazionale in questo workspace al momento.",
-  "Notification": "Notifica"
+  "Notification": "Notifica",
+  "Click Preview on a broadcast, transactional notification, Person timeline activity, or the Emailing tab to display an email here.": "Fai clic su Anteprima da una campagna, una notifica transazionale, un’attività della cronologia o la scheda Emailing di una persona per visualizzare qui un’email.",
+  "Default": "Predefinito",
+  "Email preview is only available for email templates.": "L’anteprima email è disponibile solo per i modelli email.",
+  "No email template is available for this item.": "Nessun modello email disponibile per questo elemento.",
+  "Template preview": "Anteprima modello",
+  "Template preview rendered with sample test data.": "Anteprima del modello generata con dati di test di esempio.",
+  "This template has no plain-text version.": "Questo modello non ha una versione in testo semplice.",
+  "{name} (Winner)": "{name} (Vincitore)"
 }

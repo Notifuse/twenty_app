@@ -193,6 +193,7 @@ export interface NotifuseTemplate {
   version?: number;
   deleted_at?: string | null;
   email?: NotifuseEmailTemplate | null;
+  test_data?: Record<string, unknown> | null;
   translations?: Record<string, NotifuseTemplateTranslation> | null;
 }
 
@@ -344,11 +345,24 @@ export type NotifuseBroadcastStatus =
   | 'test_completed'
   | 'winner_selected';
 
+export interface NotifuseBroadcastVariation {
+  variation_name?: string;
+  template_id?: string;
+}
+
+export interface NotifuseBroadcastTestSettings {
+  enabled?: boolean;
+  variations?: NotifuseBroadcastVariation[] | null;
+}
+
 export interface NotifuseBroadcast {
   id: string;
   name: string;
+  channel_type?: string;
   status: NotifuseBroadcastStatus;
   enqueued_count: number;
+  winning_template?: string | null;
+  test_settings?: NotifuseBroadcastTestSettings | null;
   created_at: string;
   started_at?: string | null;
   completed_at?: string | null;

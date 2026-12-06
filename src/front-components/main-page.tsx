@@ -24,6 +24,7 @@ import {
   formatRate,
   parseRouteError,
 } from 'src/ui/api';
+import { openEmailPreviewInSidePanel } from 'src/ui/email-preview-handoff';
 
 type TagColor = 'green' | 'red' | 'gray' | 'blue' | 'orange' | 'purple';
 
@@ -42,6 +43,7 @@ interface OverviewResponse {
   listsPermissionDenied?: boolean;
   broadcastsPermissionDenied?: boolean;
   transactionalPermissionDenied?: boolean;
+  previewFrontComponentId?: string | null;
   broadcasts: Array<{
     id: string;
     name: string;
@@ -50,6 +52,7 @@ interface OverviewResponse {
     sentCount: number;
     openRate: number | null;
     clickRate: number | null;
+    canPreview?: boolean;
   }>;
   lists: Array<{
     id: string;
@@ -61,6 +64,7 @@ interface OverviewResponse {
   transactionalNotifications?: Array<{
     id: string;
     name: string;
+    canPreview?: boolean;
   }>;
 }
 
@@ -85,6 +89,7 @@ const MainPage = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [previewingKey, setPreviewingKey] = useState<string | null>(null);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(
@@ -115,6 +120,60 @@ const MainPage = () => {
         message: t('Could not copy to clipboard.'),
         variant: 'error',
       });
+    }
+  };
+
+  const handlePreviewBroadcast = async (broadcast: {
+    id: string;
+    name: string;
+  }) => {
+    if (!data?.previewFrontComponentId) return;
+    const key = `broadcast:${broadcast.id}`;
+    setPreviewingKey(key);
+    try {
+      await openEmailPreviewInSidePanel({
+        frontComponentId: data.previewFrontComponentId,
+        target: {
+          mode: 'broadcast',
+          broadcastId: broadcast.id,
+          fallbackSubject: broadcast.name,
+        },
+        defaultTitle: t('Template preview'),
+      });
+    } catch {
+      await enqueueSnackbar({
+        message: t('Could not open the email preview panel.'),
+        variant: 'error',
+      });
+    } finally {
+      setPreviewingKey(null);
+    }
+  };
+
+  const handlePreviewTransactional = async (notification: {
+    id: string;
+    name: string;
+  }) => {
+    if (!data?.previewFrontComponentId) return;
+    const key = `transactional:${notification.id}`;
+    setPreviewingKey(key);
+    try {
+      await openEmailPreviewInSidePanel({
+        frontComponentId: data.previewFrontComponentId,
+        target: {
+          mode: 'transactional',
+          notificationId: notification.id,
+          fallbackSubject: notification.name,
+        },
+        defaultTitle: t('Template preview'),
+      });
+    } catch {
+      await enqueueSnackbar({
+        message: t('Could not open the email preview panel.'),
+        variant: 'error',
+      });
+    } finally {
+      setPreviewingKey(null);
     }
   };
 
@@ -248,6 +307,17 @@ const MainPage = () => {
     );
   }
 
+  const showBroadcastPreviewCol = Boolean(
+    data.previewFrontComponentId &&
+      data.broadcasts.some((broadcast) => broadcast.canPreview),
+  );
+  const showTransactionalPreviewCol = Boolean(
+    data.previewFrontComponentId &&
+      (data.transactionalNotifications ?? []).some(
+        (notification) => notification.canPreview,
+      ),
+  );
+
   return (
     <div
       style={{
@@ -361,6 +431,9 @@ const MainPage = () => {
                   <th style={head}>{t('Recipients')}</th>
                   <th style={head}>{t('Opens')}</th>
                   <th style={head}>{t('Clicks')}</th>
+                  {showBroadcastPreviewCol && (
+                    <th style={{ ...head, textAlign: 'right' }} />
+                  )}
                 </tr>
               </thead>
               <tbody>
@@ -380,6 +453,19 @@ const MainPage = () => {
                     </td>
                     <td style={cell}>{formatRate(broadcast.openRate, locale)}</td>
                     <td style={cell}>{formatRate(broadcast.clickRate, locale)}</td>
+                    {showBroadcastPreviewCol && (
+                      <td style={{ ...cell, textAlign: 'right' }}>
+                        {broadcast.canPreview && (
+                          <LightButton
+                            loading={previewingKey === `broadcast:${broadcast.id}`}
+                            disabled={previewingKey !== null}
+                            onClick={() => void handlePreviewBroadcast(broadcast)}
+                          >
+                            {t('Preview')}
+                          </LightButton>
+                        )}
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>
@@ -471,6 +557,9 @@ const MainPage = () => {
                 <tr>
                   <th style={head}>{t('Notification')}</th>
                   <th style={head}>{t('ID')}</th>
+                  {showTransactionalPreviewCol && (
+                    <th style={{ ...head, textAlign: 'right' }} />
+                  )}
                 </tr>
               </thead>
               <tbody>
@@ -493,6 +582,23 @@ const MainPage = () => {
                         </LightButton>
                       </div>
                     </td>
+                    {showTransactionalPreviewCol && (
+                      <td style={{ ...cell, textAlign: 'right' }}>
+                        {notification.canPreview && (
+                          <LightButton
+                            loading={
+                              previewingKey === `transactional:${notification.id}`
+                            }
+                            disabled={previewingKey !== null}
+                            onClick={() =>
+                              void handlePreviewTransactional(notification)
+                            }
+                          >
+                            {t('Preview')}
+                          </LightButton>
+                        )}
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>

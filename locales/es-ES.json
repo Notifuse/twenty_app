@@ -326,7 +326,6 @@
   "Notifuse could not render this email template.": "Notifuse no pudo renderizar esta plantilla de correo.",
   "Could not load this email preview from Notifuse right now.": "No se pudo cargar la vista previa de este correo desde Notifuse en este momento.",
   "No email selected": "Ningún correo seleccionado",
-  "Open a Person timeline activity or the Emailing tab and click Preview to display a sent email here.": "Abre una actividad de la cronología o la pestaña Emailing de una persona y haz clic en Vista previa para mostrar aquí un correo enviado.",
   "Loading email preview…": "Cargando vista previa del correo…",
   "Deleted template": "Plantilla eliminada",
   "To: {email}": "Para: {email}",
@@ -354,5 +353,13 @@
   "Copy a list or transactional notification ID to use it in Twenty Workflow actions.": "Copia el ID de una lista o notificación transaccional para usarlo en las acciones de flujo de Twenty.",
   "Your API key does not have permission to read transactional notifications.": "Tu clave API no tiene permiso para leer notificaciones transaccionales.",
   "No transactional notifications in this workspace yet.": "Aún no hay notificaciones transaccionales en este espacio de trabajo.",
-  "Notification": "Notificación"
+  "Notification": "Notificación",
+  "Click Preview on a broadcast, transactional notification, Person timeline activity, or the Emailing tab to display an email here.": "Haz clic en Vista previa en una campaña, una notificación transaccional, una actividad de la cronología o la pestaña Emailing de una persona para mostrar aquí un correo.",
+  "Default": "Predeterminado",
+  "Email preview is only available for email templates.": "La vista previa solo está disponible para plantillas de correo.",
+  "No email template is available for this item.": "No hay ninguna plantilla de correo disponible para este elemento.",
+  "Template preview": "Vista previa de la plantilla",
+  "Template preview rendered with sample test data.": "Vista previa de la plantilla generada con datos de prueba de ejemplo.",
+  "This template has no plain-text version.": "Esta plantilla no tiene versión de texto plano.",
+  "{name} (Winner)": "{name} (Ganador)"
 }

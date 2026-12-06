@@ -172,3 +172,17 @@ export const buildConsoleWorkspaceUrl = (
   section?: string,
 ): string =>
   `${consoleUrl}/console/workspace/${encodeURIComponent(workspaceId)}${section ? `/${section}` : ''}`;
+
+export const buildConsoleBroadcastUrl = (
+  consoleUrl: string,
+  workspaceId: string,
+  broadcastId: string,
+): string =>
+  `${consoleUrl}/console/workspace/${encodeURIComponent(workspaceId)}/broadcasts?broadcast=${encodeURIComponent(broadcastId)}`;
+
+export const buildConsoleTransactionalUrl = (
+  consoleUrl: string,
+  workspaceId: string,
+  notificationId: string,
+): string =>
+  `${consoleUrl}/console/workspace/${encodeURIComponent(workspaceId)}/transactional-notifications?notification=${encodeURIComponent(notificationId)}`;

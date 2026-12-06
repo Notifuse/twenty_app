@@ -326,7 +326,6 @@
   "Notifuse could not render this email template.": "Notifuse could not render this email template.",
   "Could not load this email preview from Notifuse right now.": "Could not load this email preview from Notifuse right now.",
   "No email selected": "No email selected",
-  "Open a Person timeline activity or the Emailing tab and click Preview to display a sent email here.": "Open a Person timeline activity or the Emailing tab and click Preview to display a sent email here.",
   "Loading email preview…": "Loading email preview…",
   "Deleted template": "Deleted template",
   "To: {email}": "To: {email}",
@@ -354,5 +353,13 @@
   "Copy a list or transactional notification ID to use it in Twenty Workflow actions.": "Copy a list or transactional notification ID to use it in Twenty Workflow actions.",
   "Your API key does not have permission to read transactional notifications.": "Your API key does not have permission to read transactional notifications.",
   "No transactional notifications in this workspace yet.": "No transactional notifications in this workspace yet.",
-  "Notification": "Notification"
+  "Notification": "Notification",
+  "Click Preview on a broadcast, transactional notification, Person timeline activity, or the Emailing tab to display an email here.": "Click Preview on a broadcast, transactional notification, Person timeline activity, or the Emailing tab to display an email here.",
+  "Default": "Default",
+  "Email preview is only available for email templates.": "Email preview is only available for email templates.",
+  "No email template is available for this item.": "No email template is available for this item.",
+  "Template preview": "Template preview",
+  "Template preview rendered with sample test data.": "Template preview rendered with sample test data.",
+  "This template has no plain-text version.": "This template has no plain-text version.",
+  "{name} (Winner)": "{name} (Winner)"
 }

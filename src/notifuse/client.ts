@@ -899,6 +899,29 @@ export class NotifuseClient {
     return all.filter((item) => Boolean(item.channels?.email));
   }
 
+  async getTransactional(
+    notificationId: string,
+  ): Promise<NotifuseTransactionalNotification | null> {
+    const trimmed = notificationId.trim();
+    if (!trimmed) return null;
+    try {
+      const res = await this.request<{
+        notification?: NotifuseTransactionalNotification | null;
+      }>('GET', '/api/transactional.get', {
+        query: {
+          workspace_id: this.config.workspaceId,
+          id: trimmed,
+        },
+      });
+      return res.notification ?? null;
+    } catch (err) {
+      if (err instanceof NotifuseApiError && err.status === 404) {
+        return null;
+      }
+      throw err;
+    }
+  }
+
   async sendTransactional(
     params: NotifuseSendTransactionalParams,
   ): Promise<NotifuseSendTransactionalResult> {
@@ -984,6 +1007,27 @@ export class NotifuseClient {
       totalCount:
         typeof res.total_count === 'number' ? res.total_count : broadcasts.length,
     };
+  }
+
+  async getBroadcast(broadcastId: string): Promise<NotifuseBroadcast | null> {
+    const trimmed = broadcastId.trim();
+    if (!trimmed) return null;
+    try {
+      const res = await this.request<{
+        broadcast?: NotifuseBroadcast | null;
+      }>('GET', '/api/broadcasts.get', {
+        query: {
+          workspace_id: this.config.workspaceId,
+          id: trimmed,
+        },
+      });
+      return res.broadcast ?? null;
+    } catch (err) {
+      if (err instanceof NotifuseApiError && err.status === 404) {
+        return null;
+      }
+      throw err;
+    }
   }
 
   async getBroadcastStats(

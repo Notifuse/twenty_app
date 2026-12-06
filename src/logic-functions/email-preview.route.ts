@@ -16,7 +16,9 @@ import {
   NotifuseClient,
 } from 'src/notifuse/client';
 import {
+  buildConsoleBroadcastUrl,
   buildConsoleContactUrl,
+  buildConsoleTransactionalUrl,
   buildConsoleWorkspaceUrl,
   readNotifuseConfig,
   type NotifuseRuntimeConfig,
@@ -27,11 +29,19 @@ import {
 } from 'src/notifuse/email-preview-sanitizer';
 import {
   buildCompileTemplatePayload,
+  buildCompileTemplatePayloadFromTemplate,
+  extractBroadcastVariations,
   extractMessageLanguage,
   isMessageErasedForPreview,
+  listAvailableTemplateLanguages,
+  resolveDefaultBroadcastTemplateId,
   resolveEmailTemplate,
+  type AvailableTemplateLanguage,
+  type BroadcastTemplateVariation,
+  type BuildCompilePayloadResult,
 } from 'src/notifuse/template-preview';
 import {
+  type NotifuseEmailTemplate,
   type NotifuseMessageDisplayStatus,
   type NotifuseMessageOrigin,
   type NotifuseRawMessageHistory,
@@ -63,8 +73,12 @@ export type EmailPreviewState =
   | 'compile_error'
   | 'unavailable';
 
+export type EmailPreviewKind = 'message' | 'template';
+
 export interface EmailPreviewResponse {
   previewState: EmailPreviewState;
+  previewKind: EmailPreviewKind;
+  sourceName: string | null;
   messageId: string | null;
   origin: NotifuseMessageOrigin | null;
   currentStatus: NotifuseMessageDisplayStatus | null;
@@ -84,6 +98,8 @@ export interface EmailPreviewResponse {
   templateVersionUnpinned: boolean;
   templateDeleted: boolean;
   language: string | null;
+  availableLanguages: AvailableTemplateLanguage[];
+  variations: BroadcastTemplateVariation[];
   subject: string | null;
   subjectPreview: string | null;
   html: string | null;
@@ -115,6 +131,8 @@ const emptyPreviewResponse = (
   overrides: Partial<EmailPreviewResponse> = {},
 ): EmailPreviewResponse => ({
   previewState: 'unavailable',
+  previewKind: 'message',
+  sourceName: null,
   messageId: null,
   origin: null,
   currentStatus: null,
@@ -134,6 +152,8 @@ const emptyPreviewResponse = (
   templateVersionUnpinned: false,
   templateDeleted: false,
   language: null,
+  availableLanguages: [],
+  variations: [],
   subject: null,
   subjectPreview: null,
   html: null,
@@ -142,6 +162,113 @@ const emptyPreviewResponse = (
   consoleUrl: null,
   ...overrides,
 });
+
+const compileAndSanitizePreview = async (params: {
+  client: NotifuseClient;
+  compilePayloadResult: BuildCompilePayloadResult;
+  templateMeta: Partial<EmailPreviewResponse>;
+  displayLanguage: string | null;
+  emailTemplate: NotifuseEmailTemplate | undefined;
+  fallbackSubject?: string | null;
+  fallbackSubjectPreview?: string | null;
+}): Promise<EmailPreviewResponse> => {
+  const {
+    client,
+    compilePayloadResult,
+    templateMeta,
+    displayLanguage,
+    emailTemplate,
+    fallbackSubject,
+    fallbackSubjectPreview,
+  } = params;
+
+  if (!compilePayloadResult.ok) {
+    return emptyPreviewResponse({
+      ...templateMeta,
+      language: displayLanguage,
+      previewState:
+        compilePayloadResult.reason === 'too_large'
+          ? 'too_large'
+          : 'compile_error',
+    });
+  }
+
+  let compiled;
+  try {
+    compiled = await client.compileTemplatePreview(compilePayloadResult.payload);
+  } catch (err) {
+    if (err instanceof NotifuseApiError) {
+      if (err.status === 403) {
+        return emptyPreviewResponse({
+          ...templateMeta,
+          language: displayLanguage,
+          previewState: 'permission_denied',
+        });
+      }
+      if (err.status === 413) {
+        return emptyPreviewResponse({
+          ...templateMeta,
+          language: displayLanguage,
+          previewState: 'too_large',
+        });
+      }
+      if (err.status === 400) {
+        return emptyPreviewResponse({
+          ...templateMeta,
+          language: displayLanguage,
+          previewState: 'compile_error',
+          compileError: err.message,
+        });
+      }
+    }
+    return emptyPreviewResponse({
+      ...templateMeta,
+      language: displayLanguage,
+      previewState: 'unavailable',
+    });
+  }
+
+  if (compiled.success === false || compiled.error || !compiled.html) {
+    return emptyPreviewResponse({
+      ...templateMeta,
+      language: displayLanguage,
+      previewState: 'compile_error',
+      compileError: compiled.error?.message?.trim() || null,
+    });
+  }
+
+  let safeHtml: string;
+  try {
+    safeHtml = sanitizeEmailPreviewHtml(compiled.html);
+  } catch (err) {
+    if (err instanceof EmailPreviewHtmlTooLargeError) {
+      return emptyPreviewResponse({
+        ...templateMeta,
+        language: displayLanguage,
+        previewState: 'too_large',
+      });
+    }
+    throw err;
+  }
+
+  return emptyPreviewResponse({
+    ...templateMeta,
+    language: displayLanguage,
+    previewState: 'ready',
+    subject:
+      compiled.subject?.trim() ||
+      fallbackSubject?.trim() ||
+      emailTemplate?.subject?.trim() ||
+      null,
+    subjectPreview:
+      compiled.subject_preview?.trim() ||
+      fallbackSubjectPreview?.trim() ||
+      emailTemplate?.subject_preview?.trim() ||
+      null,
+    html: safeHtml,
+    text: compiled.text?.trim() ? compiled.text : null,
+  });
+};
 
 const buildMetadataFromMessage = (
   msg: NotifuseRawMessageHistory,
@@ -189,6 +316,10 @@ export const handleEmailPreviewRoute = async (
       timelineActivityId?: unknown;
       personId?: unknown;
       messageId?: unknown;
+      broadcastId?: unknown;
+      variationTemplateId?: unknown;
+      notificationId?: unknown;
+      language?: unknown;
     };
 
     const hasTimelineId =
@@ -196,15 +327,289 @@ export const handleEmailPreviewRoute = async (
       body.timelineActivityId.trim().length > 0;
     const hasMessagePair =
       typeof body.personId === 'string' || typeof body.messageId === 'string';
+    const hasBroadcastId =
+      typeof body.broadcastId === 'string' &&
+      body.broadcastId.trim().length > 0;
+    const hasNotificationId =
+      typeof body.notificationId === 'string' &&
+      body.notificationId.trim().length > 0;
 
-    if (!hasTimelineId && !hasMessagePair) {
+    const modeCount =
+      Number(hasTimelineId) +
+      Number(hasMessagePair) +
+      Number(hasBroadcastId) +
+      Number(hasNotificationId);
+
+    if (modeCount !== 1) {
       throw new HttpRouteError(
         400,
-        'Either timelineActivityId or (personId and messageId) is required',
+        'Provide exactly one of timelineActivityId, (personId and messageId), broadcastId, or notificationId',
       );
     }
 
     const configResult = readNotifuseConfig(deps.env);
+
+    if (hasBroadcastId || hasNotificationId) {
+      const origin: NotifuseMessageOrigin = hasBroadcastId
+        ? 'broadcast'
+        : 'transactional';
+      const entityId = (
+        (hasBroadcastId ? body.broadcastId : body.notificationId) as string
+      ).trim();
+
+      if (!SAFE_MESSAGE_ID_REGEX.test(entityId)) {
+        throw new HttpRouteError(
+          400,
+          hasBroadcastId
+            ? 'A valid broadcastId is required'
+            : 'A valid notificationId is required',
+        );
+      }
+
+      const rawVariationTemplateId =
+        typeof body.variationTemplateId === 'string'
+          ? body.variationTemplateId.trim()
+          : '';
+      if (
+        rawVariationTemplateId &&
+        !SAFE_MESSAGE_ID_REGEX.test(rawVariationTemplateId)
+      ) {
+        throw new HttpRouteError(400, 'A valid variationTemplateId is required');
+      }
+
+      if (!configResult.configured) {
+        return emptyPreviewResponse({
+          previewState: 'not_configured',
+          previewKind: 'template',
+          origin,
+        });
+      }
+
+      const client = deps.createClient
+        ? deps.createClient(configResult.config)
+        : new NotifuseClient(configResult.config);
+
+      let targetTemplateId = '';
+      let baseMeta: Partial<EmailPreviewResponse>;
+
+      if (hasBroadcastId) {
+        let broadcast;
+        try {
+          broadcast = await client.getBroadcast(entityId);
+        } catch (err) {
+          if (err instanceof NotifuseApiError && err.status === 403) {
+            return emptyPreviewResponse({
+              previewState: 'permission_denied',
+              previewKind: 'template',
+              origin: 'broadcast',
+            });
+          }
+          return emptyPreviewResponse({
+            previewState: 'unavailable',
+            previewKind: 'template',
+            origin: 'broadcast',
+          });
+        }
+
+        if (!broadcast) {
+          throw new HttpRouteError(404, 'Broadcast not found');
+        }
+
+        const consoleUrl = buildConsoleBroadcastUrl(
+          configResult.config.consoleUrl,
+          configResult.config.workspaceId,
+          broadcast.id,
+        );
+        baseMeta = {
+          previewKind: 'template',
+          origin: 'broadcast',
+          sourceName: broadcast.name?.trim() || broadcast.id,
+          consoleUrl,
+        };
+
+        if (
+          broadcast.channel_type &&
+          broadcast.channel_type.trim().toLowerCase() !== 'email'
+        ) {
+          return emptyPreviewResponse({
+            ...baseMeta,
+            previewState: 'unsupported_channel',
+          });
+        }
+
+        const variations = extractBroadcastVariations(broadcast);
+        if (rawVariationTemplateId) {
+          const allowed = variations.some(
+            (v) => v.templateId === rawVariationTemplateId,
+          );
+          if (!allowed) {
+            throw new HttpRouteError(400, 'Invalid broadcast variation');
+          }
+          targetTemplateId = rawVariationTemplateId;
+        } else {
+          targetTemplateId = resolveDefaultBroadcastTemplateId(broadcast) ?? '';
+        }
+
+        if (!targetTemplateId) {
+          return emptyPreviewResponse({
+            ...baseMeta,
+            previewState: 'template_missing',
+          });
+        }
+
+        baseMeta = {
+          ...baseMeta,
+          templateId: targetTemplateId,
+          variations: variations.length > 1 ? variations : [],
+        };
+      } else {
+        let notification;
+        try {
+          notification = await client.getTransactional(entityId);
+        } catch (err) {
+          if (err instanceof NotifuseApiError && err.status === 403) {
+            return emptyPreviewResponse({
+              previewState: 'permission_denied',
+              previewKind: 'template',
+              origin: 'transactional',
+            });
+          }
+          return emptyPreviewResponse({
+            previewState: 'unavailable',
+            previewKind: 'template',
+            origin: 'transactional',
+          });
+        }
+
+        if (!notification) {
+          throw new HttpRouteError(404, 'Transactional notification not found');
+        }
+
+        const consoleUrl = buildConsoleTransactionalUrl(
+          configResult.config.consoleUrl,
+          configResult.config.workspaceId,
+          notification.id,
+        );
+        baseMeta = {
+          previewKind: 'template',
+          origin: 'transactional',
+          sourceName: notification.name?.trim() || notification.id,
+          consoleUrl,
+        };
+
+        if (!notification.channels?.email) {
+          return emptyPreviewResponse({
+            ...baseMeta,
+            previewState: 'unsupported_channel',
+          });
+        }
+
+        targetTemplateId = notification.channels.email.template_id?.trim() || '';
+        if (!targetTemplateId) {
+          return emptyPreviewResponse({
+            ...baseMeta,
+            previewState: 'template_missing',
+          });
+        }
+
+        baseMeta = {
+          ...baseMeta,
+          templateId: targetTemplateId,
+        };
+      }
+
+      let template;
+      let defaultLanguage = '';
+      try {
+        const [fetchedTemplate, fetchedDefaultLang] = await Promise.all([
+          client.getTemplateVersion(targetTemplateId),
+          client.getWorkspaceDefaultLanguage().catch(() => ''),
+        ]);
+        template = fetchedTemplate;
+        defaultLanguage = fetchedDefaultLang;
+      } catch (err) {
+        if (err instanceof NotifuseApiError && err.status === 403) {
+          return emptyPreviewResponse({
+            ...baseMeta,
+            previewState: 'permission_denied',
+          });
+        }
+        return emptyPreviewResponse({
+          ...baseMeta,
+          previewState: 'unavailable',
+        });
+      }
+
+      if (!template) {
+        return emptyPreviewResponse({
+          ...baseMeta,
+          previewState: 'template_missing',
+        });
+      }
+
+      if (
+        template.channel &&
+        template.channel.trim().toLowerCase() !== 'email'
+      ) {
+        return emptyPreviewResponse({
+          ...baseMeta,
+          templateName: template.name?.trim() || template.id,
+          previewState: 'unsupported_channel',
+        });
+      }
+
+      const availableLanguages = listAvailableTemplateLanguages(
+        template,
+        defaultLanguage,
+      );
+      const requestedLanguage =
+        typeof body.language === 'string' ? body.language.trim() : '';
+      const useTranslation = Boolean(
+        requestedLanguage &&
+          requestedLanguage !== defaultLanguage &&
+          template.translations?.[requestedLanguage]?.email,
+      );
+      const languageResolution = {
+        explicit: true,
+        language: useTranslation ? requestedLanguage : '',
+      };
+      const displayLanguage = useTranslation
+        ? requestedLanguage
+        : defaultLanguage || null;
+
+      const emailTemplate = resolveEmailTemplate(
+        template,
+        languageResolution,
+        defaultLanguage,
+      );
+
+      const templateMeta: Partial<EmailPreviewResponse> = {
+        ...baseMeta,
+        templateName: template.name?.trim() || template.id,
+        templateVersion:
+          typeof template.version === 'number' && template.version > 0
+            ? template.version
+            : null,
+        templateVersionUnpinned: false,
+        templateDeleted: Boolean(template.deleted_at),
+        availableLanguages,
+      };
+
+      const compilePayloadResult = buildCompileTemplatePayloadFromTemplate({
+        workspaceId: configResult.config.workspaceId,
+        email: emailTemplate,
+        testData: template.test_data,
+      });
+
+      return compileAndSanitizePreview({
+        client,
+        compilePayloadResult,
+        templateMeta,
+        displayLanguage,
+        emailTemplate,
+      });
+    }
+
     let mode: 'timeline' | 'message';
     let authorizedEmail: string | null = null;
     let targetMessageId: string | null = null;
@@ -467,91 +872,14 @@ export const handleEmailPreviewRoute = async (
       message: msg,
     });
 
-    if (!compilePayloadResult.ok) {
-      return emptyPreviewResponse({
-        ...templateMeta,
-        language: displayLanguage,
-        previewState:
-          compilePayloadResult.reason === 'too_large'
-            ? 'too_large'
-            : 'compile_error',
-      });
-    }
-
-    let compiled;
-    try {
-      compiled = await client.compileTemplatePreview(compilePayloadResult.payload);
-    } catch (err) {
-      if (err instanceof NotifuseApiError) {
-        if (err.status === 403) {
-          return emptyPreviewResponse({
-            ...templateMeta,
-            language: displayLanguage,
-            previewState: 'permission_denied',
-          });
-        }
-        if (err.status === 413) {
-          return emptyPreviewResponse({
-            ...templateMeta,
-            language: displayLanguage,
-            previewState: 'too_large',
-          });
-        }
-        if (err.status === 400) {
-          return emptyPreviewResponse({
-            ...templateMeta,
-            language: displayLanguage,
-            previewState: 'compile_error',
-            compileError: err.message,
-          });
-        }
-      }
-      return emptyPreviewResponse({
-        ...templateMeta,
-        language: displayLanguage,
-        previewState: 'unavailable',
-      });
-    }
-
-    if (compiled.success === false || compiled.error || !compiled.html) {
-      return emptyPreviewResponse({
-        ...templateMeta,
-        language: displayLanguage,
-        previewState: 'compile_error',
-        compileError: compiled.error?.message?.trim() || null,
-      });
-    }
-
-    let safeHtml: string;
-    try {
-      safeHtml = sanitizeEmailPreviewHtml(compiled.html);
-    } catch (err) {
-      if (err instanceof EmailPreviewHtmlTooLargeError) {
-        return emptyPreviewResponse({
-          ...templateMeta,
-          language: displayLanguage,
-          previewState: 'too_large',
-        });
-      }
-      throw err;
-    }
-
-    return emptyPreviewResponse({
-      ...templateMeta,
-      language: displayLanguage,
-      previewState: 'ready',
-      subject:
-        compiled.subject?.trim() ||
-        msg.channel_options?.subject?.trim() ||
-        emailTemplate?.subject?.trim() ||
-        null,
-      subjectPreview:
-        compiled.subject_preview?.trim() ||
-        msg.channel_options?.subject_preview?.trim() ||
-        emailTemplate?.subject_preview?.trim() ||
-        null,
-      html: safeHtml,
-      text: compiled.text?.trim() ? compiled.text : null,
+    return compileAndSanitizePreview({
+      client,
+      compilePayloadResult,
+      templateMeta,
+      displayLanguage,
+      emailTemplate,
+      fallbackSubject: msg.channel_options?.subject,
+      fallbackSubjectPreview: msg.channel_options?.subject_preview,
     });
   } catch (err) {
     return toErrorResponse(err);

@@ -15,14 +15,36 @@ export type EmailPreviewTargetInput =
       personId: string;
       messageId: string;
       fallbackSubject?: string | null;
+    }
+  | {
+      mode: 'broadcast';
+      broadcastId: string;
+      fallbackSubject?: string | null;
+    }
+  | {
+      mode: 'transactional';
+      notificationId: string;
+      fallbackSubject?: string | null;
     };
 
 export type EmailPreviewTarget = EmailPreviewTargetInput & {
   requestedAt: number;
 };
 
-export const buildEmailPreviewStorageKey = (personId: string): string =>
-  `notifuse:email-preview:${personId}`;
+export const buildEmailPreviewContextKey = (
+  target: EmailPreviewTargetInput,
+): string => {
+  if (target.mode === 'broadcast') {
+    return `broadcast:${target.broadcastId}`;
+  }
+  if (target.mode === 'transactional') {
+    return `transactional:${target.notificationId}`;
+  }
+  return target.personId;
+};
+
+export const buildEmailPreviewStorageKey = (contextKey: string): string =>
+  `notifuse:email-preview:${contextKey}`;
 
 const persistTargetToSessionStorage = async (
   key: string,
@@ -70,14 +92,27 @@ export const openEmailPreviewInSidePanel = async (params: {
     requestedAt: Date.now(),
   };
 
-  const key = buildEmailPreviewStorageKey(fullTarget.personId);
+  const contextKey = buildEmailPreviewContextKey(fullTarget);
+  const key = buildEmailPreviewStorageKey(contextKey);
   await persistTargetToSessionStorage(key, fullTarget);
+
+  if (fullTarget.mode === 'timeline' || fullTarget.mode === 'message') {
+    await openSidePanelPage({
+      page: SidePanelPages.ViewFrontComponent,
+      frontComponentId: params.frontComponentId,
+      recordId: fullTarget.personId,
+      objectNameSingular: 'person',
+      pageTitle: params.defaultTitle,
+      pageIcon: 'IconMail',
+      resetNavigationStack: true,
+    });
+    return;
+  }
 
   await openSidePanelPage({
     page: SidePanelPages.ViewFrontComponent,
     frontComponentId: params.frontComponentId,
-    recordId: fullTarget.personId,
-    objectNameSingular: 'person',
+    selectedRecordIds: [contextKey],
     pageTitle: params.defaultTitle,
     pageIcon: 'IconMail',
     resetNavigationStack: true,
@@ -85,14 +120,14 @@ export const openEmailPreviewInSidePanel = async (params: {
 };
 
 export const readEmailPreviewTarget = (
-  personId: string | undefined,
+  contextKey: string | undefined,
   nowMs = Date.now(),
 ): EmailPreviewTarget | null => {
-  if (!personId) return null;
+  if (!contextKey) return null;
 
   let raw: string | null = null;
   try {
-    raw = sessionStorage.getItem(buildEmailPreviewStorageKey(personId));
+    raw = sessionStorage.getItem(buildEmailPreviewStorageKey(contextKey));
   } catch {
     return null;
   }
@@ -110,7 +145,6 @@ export const readEmailPreviewTarget = (
   }
 
   const record = parsed as Record<string, unknown>;
-  if (record.personId !== personId) return null;
 
   const requestedAt =
     typeof record.requestedAt === 'number' && Number.isFinite(record.requestedAt)
@@ -126,6 +160,7 @@ export const readEmailPreviewTarget = (
       : null;
 
   if (record.mode === 'timeline') {
+    if (record.personId !== contextKey) return null;
     const timelineActivityId =
       typeof record.timelineActivityId === 'string'
         ? record.timelineActivityId.trim()
@@ -137,7 +172,7 @@ export const readEmailPreviewTarget = (
         : null;
     return {
       mode: 'timeline',
-      personId,
+      personId: contextKey,
       timelineActivityId,
       messageId,
       fallbackSubject,
@@ -146,13 +181,42 @@ export const readEmailPreviewTarget = (
   }
 
   if (record.mode === 'message') {
+    if (record.personId !== contextKey) return null;
     const messageId =
       typeof record.messageId === 'string' ? record.messageId.trim() : '';
     if (!messageId) return null;
     return {
       mode: 'message',
-      personId,
+      personId: contextKey,
       messageId,
+      fallbackSubject,
+      requestedAt,
+    };
+  }
+
+  if (record.mode === 'broadcast') {
+    const broadcastId =
+      typeof record.broadcastId === 'string' ? record.broadcastId.trim() : '';
+    if (!broadcastId || contextKey !== `broadcast:${broadcastId}`) return null;
+    return {
+      mode: 'broadcast',
+      broadcastId,
+      fallbackSubject,
+      requestedAt,
+    };
+  }
+
+  if (record.mode === 'transactional') {
+    const notificationId =
+      typeof record.notificationId === 'string'
+        ? record.notificationId.trim()
+        : '';
+    if (!notificationId || contextKey !== `transactional:${notificationId}`) {
+      return null;
+    }
+    return {
+      mode: 'transactional',
+      notificationId,
       fallbackSubject,
       requestedAt,
     };

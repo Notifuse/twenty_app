@@ -289,7 +289,7 @@ describe('template-metadata-cache', () => {
     expect(res.workflowActionsEnabled).toBe(true);
     expect(res.transactionalPermissionDenied).toBe(false);
     expect(res.transactionalNotifications).toEqual([
-      { id: 'welcome_notif', name: 'Welcome Email' },
+      { id: 'welcome_notif', name: 'Welcome Email', canPreview: false },
     ]);
   });
 });

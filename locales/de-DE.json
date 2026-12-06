@@ -326,7 +326,6 @@
   "Notifuse could not render this email template.": "Notifuse konnte diese E-Mail-Vorlage nicht rendern.",
   "Could not load this email preview from Notifuse right now.": "Die E-Mail-Vorschau konnte derzeit nicht aus Notifuse geladen werden.",
   "No email selected": "Keine E-Mail ausgewählt",
-  "Open a Person timeline activity or the Emailing tab and click Preview to display a sent email here.": "Öffnen Sie eine Chronik-Aktivität oder den Tab E-Mailing einer Person und klicken Sie auf Vorschau, um eine gesendete E-Mail hier anzuzeigen.",
   "Loading email preview…": "E-Mail-Vorschau wird geladen…",
   "Deleted template": "Gelöschte Vorlage",
   "To: {email}": "An: {email}",
@@ -354,5 +353,13 @@
   "Copy a list or transactional notification ID to use it in Twenty Workflow actions.": "Kopieren Sie eine Listen- oder Benachrichtigungs-ID für die Verwendung in Twenty-Workflow-Aktionen.",
   "Your API key does not have permission to read transactional notifications.": "Ihr API-Schlüssel hat keine Berechtigung zum Lesen transaktionaler Benachrichtigungen.",
   "No transactional notifications in this workspace yet.": "Noch keine transaktionalen Benachrichtigungen in diesem Workspace.",
-  "Notification": "Benachrichtigung"
+  "Notification": "Benachrichtigung",
+  "Click Preview on a broadcast, transactional notification, Person timeline activity, or the Emailing tab to display an email here.": "Klicken Sie bei einem Broadcast, einer Transaktionsbenachrichtigung, einer Chronik-Aktivität oder im Tab E-Mailing einer Person auf Vorschau, um hier eine E-Mail anzuzeigen.",
+  "Default": "Standard",
+  "Email preview is only available for email templates.": "Die E-Mail-Vorschau ist nur für E-Mail-Vorlagen verfügbar.",
+  "No email template is available for this item.": "Für dieses Element ist keine E-Mail-Vorlage verfügbar.",
+  "Template preview": "Vorlagenvorschau",
+  "Template preview rendered with sample test data.": "Vorlagenvorschau mit Beispiel-Testdaten gerendert.",
+  "This template has no plain-text version.": "Diese Vorlage hat keine Klartextversion.",
+  "{name} (Winner)": "{name} (Gewinner)"
 }

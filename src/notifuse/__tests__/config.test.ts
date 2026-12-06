@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  buildConsoleBroadcastUrl,
   buildConsoleContactUrl,
+  buildConsoleTransactionalUrl,
   readBooleanVar,
   readNotifuseConfig,
   validateNotifuseBaseUrl,
@@ -92,6 +94,14 @@ describe('readNotifuseConfig & URL builders', () => {
       expect(
         buildConsoleContactUrl(result.config.consoleUrl, 'demo', 'alice+1@acme.com'),
       ).toBe('http://localhost:18081/console/workspace/demo/contacts?contact=alice%2B1%40acme.com');
+      expect(
+        buildConsoleBroadcastUrl(result.config.consoleUrl, 'demo', 'bc/123'),
+      ).toBe('http://localhost:18081/console/workspace/demo/broadcasts?broadcast=bc%2F123');
+      expect(
+        buildConsoleTransactionalUrl(result.config.consoleUrl, 'demo', 'welcome_email'),
+      ).toBe(
+        'http://localhost:18081/console/workspace/demo/transactional-notifications?notification=welcome_email',
+      );
     }
   });
 });

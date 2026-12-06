@@ -326,7 +326,6 @@
   "Notifuse could not render this email template.": "Notifuse n’a pas pu générer le rendu de ce modèle d’email.",
   "Could not load this email preview from Notifuse right now.": "Impossible de charger l’aperçu de cet email depuis Notifuse pour le moment.",
   "No email selected": "Aucun email sélectionné",
-  "Open a Person timeline activity or the Emailing tab and click Preview to display a sent email here.": "Ouvrez une activité de chronologie ou l’onglet Emailing d’une personne puis cliquez sur Aperçu pour afficher un email envoyé ici.",
   "Loading email preview…": "Chargement de l’aperçu de l’email…",
   "Deleted template": "Modèle supprimé",
   "To: {email}": "À : {email}",
@@ -354,5 +353,13 @@
   "Copy a list or transactional notification ID to use it in Twenty Workflow actions.": "Copiez un identifiant de liste ou de notification transactionnelle pour l’utiliser dans les actions de workflow Twenty.",
   "Your API key does not have permission to read transactional notifications.": "Votre clé API n’a pas l’autorisation de lire les notifications transactionnelles.",
   "No transactional notifications in this workspace yet.": "Aucune notification transactionnelle dans cet espace de travail pour le moment.",
-  "Notification": "Notification"
+  "Notification": "Notification",
+  "Click Preview on a broadcast, transactional notification, Person timeline activity, or the Emailing tab to display an email here.": "Cliquez sur Aperçu depuis un broadcast, une notification transactionnelle, une activité de chronologie ou l’onglet Emailing d’une personne pour afficher un email ici.",
+  "Default": "Par défaut",
+  "Email preview is only available for email templates.": "L’aperçu est uniquement disponible pour les modèles email.",
+  "No email template is available for this item.": "Aucun modèle email n’est disponible pour cet élément.",
+  "Template preview": "Aperçu du modèle",
+  "Template preview rendered with sample test data.": "Aperçu du modèle généré avec les données de test d’exemple.",
+  "This template has no plain-text version.": "Ce modèle ne contient pas de version texte brut.",
+  "{name} (Winner)": "{name} (Gagnant)"
 }

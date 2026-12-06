@@ -394,4 +394,55 @@ describe('NotifuseClient', () => {
     });
     expect(await client.getBroadcastStats('bc-1')).toEqual({ total_sent: 42 });
   });
+
+  it('fetches single broadcasts and transactional notifications and handles empty/404/error responses', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        jsonResponse({
+          broadcast: {
+            id: 'bc-1',
+            name: 'Launch',
+            status: 'processed',
+            enqueued_count: 50,
+            created_at: '2026-12-01T10:00:00Z',
+          },
+        }),
+      )
+      .mockResolvedValueOnce(jsonResponse({ error: 'Not found' }, 404))
+      .mockResolvedValueOnce(jsonResponse({ error: 'Forbidden' }, 403))
+      .mockResolvedValueOnce(
+        jsonResponse({
+          notification: {
+            id: 'welcome',
+            name: 'Welcome Email',
+            channels: { email: { template_id: 'tpl_welcome' } },
+          },
+        }),
+      )
+      .mockResolvedValueOnce(jsonResponse({ error: 'Not found' }, 404))
+      .mockResolvedValueOnce(jsonResponse({ error: 'Forbidden' }, 403));
+
+    const client = new NotifuseClient(CONFIG, { fetch: fetchMock });
+
+    expect(await client.getBroadcast('   ')).toBeNull();
+    expect(await client.getBroadcast('bc-1')).toMatchObject({
+      id: 'bc-1',
+      name: 'Launch',
+    });
+    expect(await client.getBroadcast('bc-missing')).toBeNull();
+    await expect(client.getBroadcast('bc-forbidden')).rejects.toMatchObject({
+      status: 403,
+    });
+
+    expect(await client.getTransactional('   ')).toBeNull();
+    expect(await client.getTransactional('welcome')).toMatchObject({
+      id: 'welcome',
+      channels: { email: { template_id: 'tpl_welcome' } },
+    });
+    expect(await client.getTransactional('tx-missing')).toBeNull();
+    await expect(client.getTransactional('tx-forbidden')).rejects.toMatchObject({
+      status: 403,
+    });
+  });
 });

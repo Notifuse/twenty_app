@@ -2,12 +2,17 @@ import { describe, expect, it } from 'vitest';
 
 import {
   buildCompileTemplatePayload,
+  buildCompileTemplatePayloadFromTemplate,
+  extractBroadcastVariations,
   extractMessageLanguage,
   isMessageErasedForPreview,
+  listAvailableTemplateLanguages,
   MAX_COMPILE_TEMPLATE_REQUEST_BYTES,
+  resolveDefaultBroadcastTemplateId,
   resolveEmailTemplate,
 } from 'src/notifuse/template-preview';
 import {
+  type NotifuseBroadcast,
   type NotifuseRawMessageHistory,
   type NotifuseTemplate,
 } from 'src/notifuse/types';
@@ -201,5 +206,133 @@ describe('template-preview helpers', () => {
       },
     });
     expect(huge).toEqual({ ok: false, reason: 'too_large' });
+  });
+
+  it('extracts broadcast variations, honors winning_template, and deduplicates IDs', () => {
+    const abBroadcast: NotifuseBroadcast = {
+      id: 'bc-ab',
+      name: 'AB Launch',
+      status: 'winner_selected',
+      enqueued_count: 100,
+      created_at: '2026-12-01T10:00:00Z',
+      winning_template: 'tpl_b',
+      test_settings: {
+        enabled: true,
+        variations: [
+          { variation_name: 'Variant A', template_id: 'tpl_a' },
+          { variation_name: 'Variant B', template_id: 'tpl_b' },
+          { variation_name: 'Duplicate', template_id: 'tpl_a' },
+          { variation_name: 'Empty', template_id: '   ' },
+        ],
+      },
+    };
+
+    expect(extractBroadcastVariations(abBroadcast)).toEqual([
+      { variationName: 'Variant A', templateId: 'tpl_a', isWinner: false },
+      { variationName: 'Variant B', templateId: 'tpl_b', isWinner: true },
+    ]);
+    expect(resolveDefaultBroadcastTemplateId(abBroadcast)).toBe('tpl_b');
+
+    const winnerNotInVariations: NotifuseBroadcast = {
+      id: 'bc-win-only',
+      name: 'Winner only',
+      status: 'processed',
+      enqueued_count: 10,
+      created_at: '2026-12-01T10:00:00Z',
+      winning_template: 'tpl_win',
+      test_settings: { enabled: false, variations: [] },
+    };
+    expect(extractBroadcastVariations(winnerNotInVariations)).toEqual([
+      { variationName: 'tpl_win', templateId: 'tpl_win', isWinner: true },
+    ]);
+    expect(resolveDefaultBroadcastTemplateId(winnerNotInVariations)).toBe('tpl_win');
+
+    const firstVariationOnly: NotifuseBroadcast = {
+      id: 'bc-single',
+      name: 'Single',
+      status: 'processed',
+      enqueued_count: 10,
+      created_at: '2026-12-01T10:00:00Z',
+      test_settings: {
+        enabled: false,
+        variations: [{ template_id: 'tpl_only' }],
+      },
+    };
+    expect(extractBroadcastVariations(firstVariationOnly)).toEqual([
+      { variationName: 'tpl_only', templateId: 'tpl_only', isWinner: false },
+    ]);
+    expect(resolveDefaultBroadcastTemplateId(firstVariationOnly)).toBe('tpl_only');
+
+    const noTemplateBroadcast: NotifuseBroadcast = {
+      id: 'bc-empty',
+      name: 'Empty',
+      status: 'draft',
+      enqueued_count: 0,
+      created_at: '2026-12-01T10:00:00Z',
+    };
+    expect(resolveDefaultBroadcastTemplateId(noTemplateBroadcast)).toBeNull();
+  });
+
+  it('lists selectable template languages only when email translations exist', () => {
+    const singleLangTemplate: NotifuseTemplate = {
+      id: 'single',
+      name: 'Single',
+      email: { editor_mode: 'code', mjml_source: '<mjml></mjml>' },
+    };
+    expect(listAvailableTemplateLanguages(singleLangTemplate, 'en')).toEqual([]);
+
+    const multiLangTemplate: NotifuseTemplate = {
+      ...makeTemplate(),
+      translations: {
+        ...makeTemplate().translations,
+        de: { email: { editor_mode: 'code', mjml_source: '<mjml></mjml>' } },
+        en: { email: { editor_mode: 'code', mjml_source: '<mjml></mjml>' } },
+        es: { email: null },
+      },
+    };
+    expect(listAvailableTemplateLanguages(multiLangTemplate, 'en')).toEqual([
+      { code: 'en', isDefault: true },
+      { code: 'de', isDefault: false },
+      { code: 'fr', isDefault: false },
+    ]);
+    expect(listAvailableTemplateLanguages(makeTemplate(), '')).toEqual([
+      { code: '', isDefault: true },
+      { code: 'fr', isDefault: false },
+    ]);
+  });
+
+  it('builds a safe template preview compile payload from template test_data with tracking disabled', () => {
+    const template = makeTemplate();
+    const res = buildCompileTemplatePayloadFromTemplate({
+      workspaceId: 'ws1',
+      email: template.email ?? undefined,
+      testData: {
+        contact: { first_name: 'Alice' },
+        tracking_opens_url: 'https://track.example.com/live-pixel',
+      },
+    });
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+
+    expect(res.payload.workspace_id).toBe('ws1');
+    expect(res.payload.message_id).toBe('preview');
+    expect(res.payload.subject).toBe('Welcome {{ contact.first_name }}');
+    expect(res.payload.subject_preview).toBe('Base preheader');
+    expect(res.payload.subject_preview_override).toBe('Base preheader');
+    expect(res.payload.test_data).toEqual({
+      contact: { first_name: 'Alice' },
+      tracking_opens_url: '',
+    });
+    expect(res.payload.tracking_settings.enable_tracking).toBe(false);
+
+    const noDataRes = buildCompileTemplatePayloadFromTemplate({
+      workspaceId: 'ws1',
+      email: template.email ?? undefined,
+      testData: null,
+    });
+    expect(noDataRes.ok).toBe(true);
+    if (noDataRes.ok) {
+      expect(noDataRes.payload.test_data).toEqual({ tracking_opens_url: '' });
+    }
   });
 });

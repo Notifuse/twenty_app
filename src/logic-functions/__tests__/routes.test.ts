@@ -615,14 +615,20 @@ describe('overview route', () => {
           {
             id: 'bc-1',
             name: 'Nov Newsletter',
+            channel_type: 'email',
             status: 'processed',
             enqueued_count: 100,
             created_at: '2026-11-01T10:00:00Z',
             started_at: '2026-11-01T10:05:00Z',
+            test_settings: {
+              enabled: false,
+              variations: [{ variation_name: 'A', template_id: 'tpl_nov' }],
+            },
           },
           {
             id: 'bc-2',
             name: 'Plain Text',
+            channel_type: 'sms',
             status: 'processed',
             enqueued_count: 50,
             created_at: '2026-10-01T10:00:00Z',
@@ -630,6 +636,18 @@ describe('overview route', () => {
         ],
         has_more: false,
       }),
+      listTransactional: vi.fn().mockResolvedValue([
+        {
+          id: 'welcome',
+          name: 'Welcome Email',
+          channels: { email: { template_id: 'tpl_welcome' } },
+        },
+        {
+          id: 'no_tpl',
+          name: 'No Template',
+          channels: { email: {} },
+        },
+      ]),
       getBroadcastStats: vi
         .fn()
         .mockResolvedValueOnce({
@@ -662,12 +680,14 @@ describe('overview route', () => {
       env: BASE_ENV,
       kv: createMemoryKv(),
       createClient: () => mockClient,
+      resolvePreviewFrontComponentId: async () => 'fc-preview-id',
     });
 
     expect(res).toMatchObject({
       configured: true,
       workspaceId: 'acme',
       syncEnabled: true,
+      previewFrontComponentId: 'fc-preview-id',
       lists: [{ id: 'news', name: 'Newsletter', activeCount: 150 }],
       broadcasts: [
         {
@@ -675,13 +695,19 @@ describe('overview route', () => {
           sentCount: 100,
           openRate: 50,
           clickRate: 12.5,
+          canPreview: true,
         },
         {
           id: 'bc-2',
           sentCount: 50,
           openRate: null,
           clickRate: null,
+          canPreview: false,
         },
+      ],
+      transactionalNotifications: [
+        { id: 'welcome', name: 'Welcome Email', canPreview: true },
+        { id: 'no_tpl', name: 'No Template', canPreview: false },
       ],
     });
   });

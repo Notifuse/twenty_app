@@ -2,6 +2,13 @@
 
 All notable changes to this application are documented in this file.
 
+## 1.1.0 (2026-12-06)
+
+- Added a `Preview` button on each email row in the **Recent broadcasts** and **Transactional notifications** tables on the Notifuse overview page, opening the rendered template directly in Twenty's native Side Panel (`notifuse-email-preview`).
+- Extended `POST /s/notifuse/email-preview` with workspace-scoped `broadcastId` and `notificationId` template preview modes that resolve authoritative templates server-side via Notifuse `broadcasts.get` and `transactional.get`, compile them with `template.test_data` and tracking disabled (`tracking_opens_url` blanked, `enable_tracking: false`), and apply the same HTML/CSS sanitization, link neutralization, and `script-src 'none'` CSP as sent-email previews.
+- Added in-panel A/B variation switching for multi-variation broadcasts (defaulting to the winning variation when selected) and language switching for multilingual templates, plus direct deep links to the broadcast or transactional notification in the Notifuse console.
+- Updated all 6 locale catalogs (`en`, `fr-FR`, `de-DE`, `es-ES`, `it-IT`, `pt-BR`) and expanded unit test coverage (20 suites / 153 tests).
+
 ## 1.0.2 (2026-12-06)
 
 - Imported `twenty-ui/style.css` in all 8 front components so `twenty-ui` CSS Module classes (`Select`, `Switch`, `Tag`, `Checkbox`, `Input`, buttons) always render consistently across newer Twenty server versions (such as `2.68+`) in both light and dark themes.

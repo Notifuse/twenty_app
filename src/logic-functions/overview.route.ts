@@ -13,6 +13,7 @@ import {
   readNotifuseConfig,
   type NotifuseRuntimeConfig,
 } from 'src/notifuse/config';
+import { resolveDefaultBroadcastTemplateId } from 'src/notifuse/template-preview';
 import { type NotifuseBroadcastStatus } from 'src/notifuse/types';
 import {
   getEnabledListRulesForWorkspace,
@@ -36,6 +37,7 @@ import {
   isTimelineSyncLeaseActive,
   readTimelineSyncStatus,
 } from 'src/sync/timeline-sync-lock';
+import { resolvePreviewFrontComponentId } from 'src/sync/twenty-reader';
 
 export const SENT_BROADCAST_STATUSES: NotifuseBroadcastStatus[] = [
   'processed',
@@ -50,6 +52,7 @@ export interface OverviewRouteDeps {
   env: Record<string, string | undefined>;
   kv: KvStoreLike;
   createClient?: (config: NotifuseRuntimeConfig) => NotifuseClient;
+  resolvePreviewFrontComponentId?: () => Promise<string | null>;
   now?: () => number;
 }
 
@@ -81,6 +84,10 @@ export const handleOverviewRoute = async (
       ? deps.createClient(configResult.config)
       : new NotifuseClient(configResult.config);
 
+    const resolvePreviewId =
+      deps.resolvePreviewFrontComponentId ??
+      (() => resolvePreviewFrontComponentId(deps.env));
+
     const [
       listsRes,
       broadcastsRes,
@@ -88,6 +95,7 @@ export const handleOverviewRoute = async (
       syncStatus,
       listSyncStatus,
       timelineSyncStatus,
+      previewFrontComponentId,
     ] = await Promise.all([
       client.listLists(true).catch((err) => {
         if (err instanceof NotifuseApiError && err.status === 403) return null;
@@ -113,6 +121,7 @@ export const handleOverviewRoute = async (
       readSyncStatus(deps.kv),
       readListSyncStatus(deps.kv),
       readTimelineSyncStatus(deps.kv),
+      resolvePreviewId().catch(() => null),
     ]);
 
     const rawBroadcasts = broadcastsRes?.broadcasts ?? [];
@@ -139,6 +148,10 @@ export const handleOverviewRoute = async (
 
     const broadcasts = rawBroadcasts.map((bc) => {
       const stats = statsMap.get(bc.id) ?? null;
+      const isEmailBroadcast =
+        !bc.channel_type || bc.channel_type.trim().toLowerCase() === 'email';
+      const canPreview =
+        isEmailBroadcast && Boolean(resolveDefaultBroadcastTemplateId(bc));
       return {
         id: bc.id,
         name: bc.name,
@@ -151,6 +164,7 @@ export const handleOverviewRoute = async (
         clickRate: stats
           ? computeTrackedRate(stats.total_clicked, stats.total_clicks_tracked)
           : null,
+        canPreview,
       };
     });
 
@@ -162,10 +176,11 @@ export const handleOverviewRoute = async (
       isDoubleOptin: list.is_double_optin,
     }));
 
-    // Expose only ID and name (never internal descriptions) for copyable workflow IDs.
+    // Expose only ID, name (never internal descriptions), and email preview availability.
     const transactionalNotifications = (transactionalRes ?? []).map((notif) => ({
       id: notif.id,
       name: notif.name || notif.id,
+      canPreview: Boolean(notif.channels?.email?.template_id?.trim()),
     }));
 
     const nowMs = (deps.now ?? Date.now)();
@@ -222,6 +237,7 @@ export const handleOverviewRoute = async (
       listsPermissionDenied: listsRes === null,
       broadcastsPermissionDenied: broadcastsRes === null,
       transactionalPermissionDenied: transactionalRes === null,
+      previewFrontComponentId,
       broadcasts,
       lists,
       transactionalNotifications,
