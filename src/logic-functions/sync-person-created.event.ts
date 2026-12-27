@@ -22,6 +22,7 @@ export default defineLogicFunction({
   name: 'notifuse-sync-person-created',
   description: 'Syncs newly created People records to Notifuse',
   timeoutSeconds: 60,
+  retryLimit: 3,
   handler,
   eventTriggerSettings: {
     on: 'recordEvent',

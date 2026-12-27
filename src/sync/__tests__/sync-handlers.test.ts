@@ -44,6 +44,7 @@ const createMockDeps = (overrides: Partial<SyncRuntimeDeps> = {}) => {
     fetchPeopleByIds: vi.fn().mockResolvedValue([]),
     fetchPeoplePage: vi.fn().mockResolvedValue({ records: [], endCursor: null, hasNextPage: false }),
     fetchPeopleByCompanyIds: vi.fn().mockResolvedValue({ records: [], endCursor: null, hasNextPage: false }),
+    fetchCompaniesPage: vi.fn().mockResolvedValue({ records: [], endCursor: null, hasNextPage: false }),
     fetchCompaniesByIds: vi.fn().mockResolvedValue(new Map()),
     fetchOpportunitiesForPeople: vi.fn().mockResolvedValue([]),
     fetchUpdatedCompanyIds: vi.fn().mockResolvedValue({ records: [], endCursor: null, hasNextPage: false }),
@@ -142,7 +143,8 @@ describe('sync handlers', () => {
     await handleSyncPageWorker(payload, deps);
     const midStatus = await kv.get<SyncStatusState>(SYNC_STATUS_KV_KEY);
     expect(midStatus?.inProgress).toBe(true);
-    expect(midStatus?.lastNightlySyncAt).toBeNull();
+    // Still the start of the period: a run cut short here is covered again.
+    expect(midStatus?.lastNightlySyncAt).toBe('2023-11-13T21:13:20.000Z');
 
     // Page 1 is final -> inProgress becomes false and cursor advances
     const secondPayload = enqueueJobs.mock.calls[1][0].jobs[0].payload;

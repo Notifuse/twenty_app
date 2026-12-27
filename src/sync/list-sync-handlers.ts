@@ -4,12 +4,15 @@ import {
   SYNC_MAPPED_LISTS_WORKER_UNIVERSAL_IDENTIFIER,
 } from 'src/constants/universal-identifiers';
 import { NotifuseApiError, NotifuseClient } from 'src/notifuse/client';
-import { readNotifuseConfig } from 'src/notifuse/config';
-import { type NotifuseContactInput, type NotifuseList } from 'src/notifuse/types';
 import {
-  mapPersonToNotifuseContact,
+  describeTarget,
+  isCompanySyncActive,
+  readNotifuseConfig,
+} from 'src/notifuse/config';
+import { type NotifuseList } from 'src/notifuse/types';
+import { runWithConcurrency } from 'src/sync/concurrency';
+import {
   normalizeAndValidateEmail,
-  type TwentyOpportunityRecord,
   type TwentyRecordMap,
 } from 'src/sync/contact-mapper';
 import {
@@ -36,6 +39,11 @@ import {
   parseFieldMappingJson,
   type FieldMappingConfig,
 } from 'src/sync/mapping-schema';
+import {
+  buildPersonContacts,
+  importPersonContacts,
+  type PersonContact,
+} from 'src/sync/people-import';
 import { makeSafeJobId } from 'src/sync/sync-lock';
 import { type TwentySyncReader } from 'src/sync/twenty-reader';
 
@@ -49,6 +57,8 @@ export interface SyncMappedListsWorkerPayload {
   runId: string;
   mappingRevision: number;
   workspaceId: string;
+  /** The Notifuse workspace and its address: the run stops if the settings change. */
+  target?: string;
   ruleIndex: number;
   pageIndex: number;
   cursor?: string | null;
@@ -68,6 +78,7 @@ export type ListSyncRuntime =
       listMapping: ListMappingConfig;
       enabledRules: ListMappingRule[];
       workspaceId: string;
+      target: string;
     };
 
 export const loadListSyncRuntime = (deps: SyncRuntimeDeps): ListSyncRuntime => {
@@ -105,6 +116,7 @@ export const loadListSyncRuntime = (deps: SyncRuntimeDeps): ListSyncRuntime => {
     listMapping: listMappingResult.config,
     enabledRules,
     workspaceId: configResult.config.workspaceId,
+    target: describeTarget(configResult.config),
   };
 };
 
@@ -122,30 +134,6 @@ const rethrowIfRetryable = (err: unknown): never => {
     );
   }
   throw err;
-};
-
-const runWithConcurrency = async <T, R>(
-  items: T[],
-  concurrency: number,
-  fn: (item: T) => Promise<R>,
-): Promise<R[]> => {
-  if (items.length === 0) return [];
-  const results: R[] = new Array(items.length);
-  let cursor = 0;
-
-  const workers = Array.from(
-    { length: Math.min(concurrency, items.length) },
-    async () => {
-      while (cursor < items.length) {
-        const index = cursor;
-        cursor += 1;
-        results[index] = await fn(items[index] as T);
-      }
-    },
-  );
-
-  await Promise.all(workers);
-  return results;
 };
 
 const validateNotifuseTargetList = async (
@@ -178,85 +166,41 @@ const validateNotifuseTargetList = async (
   return { allowed: true, list: targetList };
 };
 
-export const hydrateContactsForPeople = async (
+const buildEntriesByPersonId = async (
   people: TwentyRecordMap[],
   mapping: FieldMappingConfig,
   reader: TwentySyncReader,
-): Promise<{
-  payloadsByPersonId: Map<string, NotifuseContactInput>;
-  skipped: number;
-}> => {
-  const payloadsByPersonId = new Map<string, NotifuseContactInput>();
-  if (people.length === 0) {
-    return { payloadsByPersonId, skipped: 0 };
-  }
-
-  const { usesCompany, usesOpportunities } = getMappedFieldsByObject(mapping);
-
-  const personIds: string[] = [];
-  const companyIds: string[] = [];
-  for (const person of people) {
-    if (typeof person.id === 'string') personIds.push(person.id);
-    if (typeof person.companyId === 'string' && person.companyId) {
-      companyIds.push(person.companyId);
-    }
-  }
-
-  const companiesById = usesCompany
-    ? await reader.fetchCompaniesByIds(companyIds, mapping)
-    : new Map<string, TwentyRecordMap>();
-
-  const opportunities = usesOpportunities
-    ? await reader.fetchOpportunitiesForPeople(personIds, companyIds)
-    : [];
-
-  const oppByPerson = new Map<string, TwentyOpportunityRecord[]>();
-  const oppByCompany = new Map<string, TwentyOpportunityRecord[]>();
-  for (const opp of opportunities) {
-    if (opp.pointOfContactId) {
-      const list = oppByPerson.get(opp.pointOfContactId) ?? [];
-      list.push(opp);
-      oppByPerson.set(opp.pointOfContactId, list);
-    }
-    if (opp.companyId) {
-      const list = oppByCompany.get(opp.companyId) ?? [];
-      list.push(opp);
-      oppByCompany.set(opp.companyId, list);
-    }
-  }
-
-  let skipped = 0;
-  for (const person of people) {
-    const companyId = typeof person.companyId === 'string' ? person.companyId : '';
-    const company = companyId ? companiesById.get(companyId) : undefined;
-    const personId = typeof person.id === 'string' ? person.id : '';
-
-    const personOpps = [
-      ...(personId ? (oppByPerson.get(personId) ?? []) : []),
-      ...(companyId ? (oppByCompany.get(companyId) ?? []) : []),
-    ];
-
-    const mapped = mapPersonToNotifuseContact(person, company, personOpps, mapping);
-    if (!mapped || !personId) {
-      skipped += 1;
-      continue;
-    }
-    payloadsByPersonId.set(personId, mapped);
-  }
-
-  return { payloadsByPersonId, skipped };
+): Promise<{ entriesByPersonId: Map<string, PersonContact>; skipped: number }> => {
+  const { entries, skipped } = await buildPersonContacts(people, mapping, reader);
+  const entriesByPersonId = new Map(
+    entries.filter((entry) => entry.personId).map((entry) => [entry.personId, entry]),
+  );
+  return {
+    entriesByPersonId,
+    skipped: skipped + entries.length - entriesByPersonId.size,
+  };
 };
 
-export const importAndSampleVerifyForList = async (
-  payloads: NotifuseContactInput[],
+const importAndSampleVerifyForList = async (
+  entries: PersonContact[],
   notifuseListId: string,
-  client: NotifuseClient,
+  runtime: Extract<ListSyncRuntime, { ready: true }>,
+  deps: SyncRuntimeDeps,
 ): Promise<{ synced: number; failed: number; unverified: number }> => {
-  if (payloads.length === 0) {
+  if (entries.length === 0) {
     return { synced: 0, failed: 0, unverified: 0 };
   }
 
-  const summary = await client.importContacts(payloads, [notifuseListId]);
+  const { client } = runtime;
+  const summary = await importPersonContacts(entries, {
+    client,
+    reader: deps.reader,
+    mapping: runtime.fieldMapping,
+    companySync: isCompanySyncActive(deps.env),
+    listIds: [notifuseListId],
+    kv: deps.kv,
+    now: deps.now?.(),
+  });
   const succeededEmails = summary.operations
     .filter((op) => op.action === 'create' || op.action === 'update')
     .map((op) => op.email);
@@ -385,6 +329,7 @@ const enqueueRemoveBatches = async (params: {
   enabledTwentyListIdsByTarget: Map<string, string[]>;
   mappingRevision: number;
   workspaceId: string;
+  target: string;
   deps: SyncRuntimeDeps;
 }): Promise<number> => {
   const now = (params.deps.now ?? Date.now)();
@@ -405,6 +350,7 @@ const enqueueRemoveBatches = async (params: {
           runId,
           mappingRevision: params.mappingRevision,
           workspaceId: params.workspaceId,
+          target: params.target,
           ruleIndex: 0,
           pageIndex: 0,
           notifuseListId,
@@ -507,7 +453,7 @@ export const handleListMemberAddedEvents = async (
       Array.from(allNeededPersonIds),
       runtime.fieldMapping,
     );
-    const { payloadsByPersonId, skipped } = await hydrateContactsForPeople(
+    const { entriesByPersonId, skipped } = await buildEntriesByPersonId(
       activePeople,
       runtime.fieldMapping,
       deps.reader,
@@ -518,15 +464,16 @@ export const handleListMemberAddedEvents = async (
     let unverified = 0;
 
     for (const [notifuseListId, pidSet] of personIdsByNotifuseList.entries()) {
-      const payloads: NotifuseContactInput[] = [];
+      const entries: PersonContact[] = [];
       for (const pid of pidSet) {
-        const contact = payloadsByPersonId.get(pid);
-        if (contact) payloads.push(contact);
+        const entry = entriesByPersonId.get(pid);
+        if (entry) entries.push(entry);
       }
       const res = await importAndSampleVerifyForList(
-        payloads,
+        entries,
         notifuseListId,
-        runtime.client,
+        runtime,
+        deps,
       );
       synced += res.synced;
       failed += res.failed;
@@ -623,6 +570,7 @@ export const handleListMemberRemovedEvents = async (
         enabledTwentyListIdsByTarget,
         mappingRevision: runtime.listMapping.revision,
         workspaceId: runtime.workspaceId,
+        target: runtime.target,
         deps,
       });
       return { queued: true, enqueued, skippedMissingPerson };
@@ -839,22 +787,23 @@ export const handlePeopleUpdatedForMappedLists = async (
         Array.from(allAddPersonIds),
         runtime.fieldMapping,
       );
-      const { payloadsByPersonId } = await hydrateContactsForPeople(
+      const { entriesByPersonId } = await buildEntriesByPersonId(
         activePeople,
         runtime.fieldMapping,
         deps.reader,
       );
 
       for (const [notifuseListId, pidSet] of personIdsByNotifuseList.entries()) {
-        const payloads: NotifuseContactInput[] = [];
+        const entries: PersonContact[] = [];
         for (const pid of pidSet) {
-          const contact = payloadsByPersonId.get(pid);
-          if (contact) payloads.push(contact);
+          const entry = entriesByPersonId.get(pid);
+          if (entry) entries.push(entry);
         }
         const res = await importAndSampleVerifyForList(
-          payloads,
+          entries,
           notifuseListId,
-          runtime.client,
+          runtime,
+          deps,
         );
         synced += res.synced;
         failed += res.failed;
@@ -979,6 +928,7 @@ export const handlePeopleDeletedForMappedLists = async (
         enabledTwentyListIdsByTarget,
         mappingRevision: runtime.listMapping.revision,
         workspaceId: runtime.workspaceId,
+        target: runtime.target,
         deps,
       });
       return { queued: true, enqueued };
@@ -1052,6 +1002,7 @@ export const handlePeopleDestroyedForMappedLists = async (
         enabledTwentyListIdsByTarget,
         mappingRevision: runtime.listMapping.revision,
         workspaceId: runtime.workspaceId,
+        target: runtime.target,
         deps,
       });
       return { queued: true, enqueued };
@@ -1136,6 +1087,7 @@ export const startMappedListsSyncRun = async (
             runId,
             mappingRevision: runtime.listMapping.revision,
             workspaceId: runtime.workspaceId,
+            target: runtime.target,
             ruleIndex: 0,
             pageIndex: 0,
             cursor: null,
@@ -1179,7 +1131,10 @@ export const handleSyncMappedListsWorker = async (
     return { skipped: runtime.reason };
   }
 
-  if (runtime.workspaceId !== payload.workspaceId) {
+  if (
+    runtime.workspaceId !== payload.workspaceId ||
+    (payload.target !== undefined && payload.target !== runtime.target)
+  ) {
     if (payload.mode !== 'remove_batch') {
       await finishListSyncRun(deps.kv, {
         runId: payload.runId,
@@ -1291,19 +1246,20 @@ export const handleSyncMappedListsWorker = async (
           runtime.fieldMapping,
         );
         const trashedSkipped = Math.max(0, personIds.length - activePeople.length);
-        const { payloadsByPersonId, skipped: noEmailSkipped } =
-          await hydrateContactsForPeople(
+        const { entriesByPersonId, skipped: noEmailSkipped } =
+          await buildEntriesByPersonId(
             activePeople,
             runtime.fieldMapping,
             deps.reader,
           );
         skipped = trashedSkipped + noEmailSkipped;
 
-        const payloads = Array.from(payloadsByPersonId.values());
+        const entries = Array.from(entriesByPersonId.values());
         const importRes = await importAndSampleVerifyForList(
-          payloads,
+          entries,
           rule.notifuseListId,
-          runtime.client,
+          runtime,
+          deps,
         );
         synced = importRes.synced;
         failed = importRes.failed;

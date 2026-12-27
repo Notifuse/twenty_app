@@ -16,6 +16,8 @@ export interface SyncStatusState {
   finishedAt: number | null;
   syncedCount: number;
   errorCount: number;
+  companySyncedCount: number;
+  companyErrorCount: number;
   lastError: string | null;
   lastNightlySyncAt: string | null;
 }
@@ -33,6 +35,8 @@ export const EMPTY_SYNC_STATUS: SyncStatusState = {
   finishedAt: null,
   syncedCount: 0,
   errorCount: 0,
+  companySyncedCount: 0,
+  companyErrorCount: 0,
   lastError: null,
   lastNightlySyncAt: null,
 };
@@ -59,6 +63,8 @@ export const startSyncRun = async (
     runId: string;
     mode: SyncMode;
     mappingRevision: number;
+    /** Start of the first nightly period, so that a run cut short is covered again. */
+    nightlyStart?: string;
     now?: number;
   },
 ): Promise<{ started: true; status: SyncStatusState } | { started: false; status: SyncStatusState }> => {
@@ -78,7 +84,10 @@ export const startSyncRun = async (
     heartbeatAt: now,
     syncedCount: 0,
     errorCount: 0,
+    companySyncedCount: 0,
+    companyErrorCount: 0,
     lastError: null,
+    lastNightlySyncAt: current.lastNightlySyncAt ?? params.nightlyStart ?? null,
   };
   await store.set(SYNC_STATUS_KV_KEY, next);
   return { started: true, status: next };
@@ -88,8 +97,10 @@ export const updateSyncHeartbeat = async (
   store: KvStoreLike,
   params: {
     runId: string;
-    syncedDelta: number;
-    errorDelta: number;
+    syncedDelta?: number;
+    errorDelta?: number;
+    companySyncedDelta?: number;
+    companyErrorDelta?: number;
     now?: number;
   },
 ): Promise<SyncStatusState> => {
@@ -98,8 +109,10 @@ export const updateSyncHeartbeat = async (
   const next: SyncStatusState = {
     ...current,
     heartbeatAt: now,
-    syncedCount: current.syncedCount + params.syncedDelta,
-    errorCount: current.errorCount + params.errorDelta,
+    syncedCount: current.syncedCount + (params.syncedDelta ?? 0),
+    errorCount: current.errorCount + (params.errorDelta ?? 0),
+    companySyncedCount: current.companySyncedCount + (params.companySyncedDelta ?? 0),
+    companyErrorCount: current.companyErrorCount + (params.companyErrorDelta ?? 0),
   };
   await store.set(SYNC_STATUS_KV_KEY, next);
   return next;

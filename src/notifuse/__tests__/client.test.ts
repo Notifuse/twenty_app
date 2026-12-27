@@ -83,6 +83,42 @@ describe('NotifuseClient', () => {
     expect(summary.operations.find((o) => o.email === 'bad@acme.com')?.action).toBe('error');
   });
 
+  it('does not send a chunk again when every refusal concerns its own row', async () => {
+    const refuse = (error: string) =>
+      vi.fn().mockImplementation(async (_url: string, init: RequestInit) => {
+        const { contacts } = JSON.parse(String(init.body)) as {
+          contacts: Array<{ email: string }>;
+        };
+        return jsonResponse({
+          operations: contacts.map(({ email }) => ({ email, action: 'error', error })),
+        });
+      });
+    const emails = ['a@acme.com', 'b@acme.com'];
+
+    for (const { error, contacts } of [
+      {
+        error: 'failed to upsert contact at index 0: a contact can be linked to at most 50 companies',
+        contacts: emails.map((email) => ({ email, companies: [{ external_id: 'c1' }] })),
+      },
+      {
+        error:
+          'failed to upsert contact at index 0: the identifiers given designate different contacts: x',
+        contacts: emails.map((email) => ({ email })),
+      },
+    ]) {
+      const fetchMock = refuse(error);
+      const summary = await new NotifuseClient(CONFIG, { fetch: fetchMock }).importContacts(contacts);
+      expect(summary.failed).toBe(2);
+      expect(fetchMock).toHaveBeenCalledOnce();
+    }
+
+    const fetchMock = refuse('value too long');
+    await new NotifuseClient(CONFIG, { fetch: fetchMock }).importContacts(
+      emails.map((email) => ({ email })),
+    );
+    expect(fetchMock.mock.calls.length).toBeGreaterThan(1);
+  });
+
   it('distinguishes contact 404 from workspace 404 on getContactByEmail and deleteContact', async () => {
     const fetchMock = vi
       .fn()

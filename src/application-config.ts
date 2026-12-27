@@ -6,6 +6,7 @@ import {
   APPLICATION_UNIVERSAL_IDENTIFIER,
   VAR_API_KEY_UNIVERSAL_IDENTIFIER,
   VAR_API_URL_UNIVERSAL_IDENTIFIER,
+  VAR_COMPANY_SYNC_ENABLED_UNIVERSAL_IDENTIFIER,
   VAR_CONSOLE_URL_UNIVERSAL_IDENTIFIER,
   VAR_FIELD_MAPPING_JSON_UNIVERSAL_IDENTIFIER,
   VAR_LIST_MAPPING_JSON_UNIVERSAL_IDENTIFIER,
@@ -76,6 +77,14 @@ export default defineApplication({
       label: 'Propagate permanent deletions',
       description:
         'When enabled, permanently deleting a Person also deletes the Notifuse contact if its external_id matches.',
+      type: FieldType.BOOLEAN,
+      value: false,
+    },
+    COMPANY_SYNC_ENABLED: {
+      universalIdentifier: VAR_COMPANY_SYNC_ENABLED_UNIVERSAL_IDENTIFIER,
+      label: 'Company synchronization',
+      description:
+        'When enabled with contact synchronization, Companies sync to Notifuse and contacts are linked to them. Requires Notifuse 46.0 or later.',
       type: FieldType.BOOLEAN,
       value: false,
     },

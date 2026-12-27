@@ -21,8 +21,9 @@ export default defineLogicFunction({
   universalIdentifier: SYNC_COMPANY_UPDATED_EVENT_UNIVERSAL_IDENTIFIER,
   name: 'notifuse-sync-company-updated',
   description:
-    'Propagates mapped Company field updates to related People in Notifuse',
-  timeoutSeconds: 60,
+    'Syncs updated Companies to Notifuse, and mapped Company fields to their People',
+  timeoutSeconds: 120,
+  retryLimit: 3,
   handler,
   eventTriggerSettings: {
     on: 'recordEvent',

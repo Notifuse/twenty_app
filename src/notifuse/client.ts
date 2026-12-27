@@ -10,6 +10,9 @@ import {
   type NotifuseBroadcast,
   type NotifuseBroadcastStats,
   type NotifuseBroadcastStatus,
+  type NotifuseCompaniesSupport,
+  type NotifuseCompany,
+  type NotifuseCompanyInput,
   type NotifuseCompileTemplateRequest,
   type NotifuseCompileTemplateResponse,
   type NotifuseContact,
@@ -41,6 +44,20 @@ const DEFAULT_TIMEOUT_MS = 15_000;
 const IMPORT_TIMEOUT_MS = 25_000;
 const MAX_RETRIES = 2;
 const MAX_RETRY_WAIT_MS = 5_000;
+const COMPANY_IMPORT_CHUNK_SIZE = 200;
+const COMPANY_UNLINK_CHUNK_SIZE = 500;
+
+/** Notifuse 46.0 handles each row on its own: sending refused rows again changes nothing. */
+const isRefusedRowByRow = (
+  contacts: NotifuseContactInput[],
+  operations: NotifuseImportOperation[],
+): boolean =>
+  contacts.some((contact) => contact.companies) ||
+  operations.every((op) =>
+    /identifiers given designate different contacts|invalid contact at index/i.test(
+      op.error ?? '',
+    ),
+  );
 
 export interface NotifuseApiErrorDetails {
   status: number;
@@ -51,6 +68,8 @@ export interface NotifuseApiErrorDetails {
   permission?: string;
   feature?: string;
   requiredTier?: string;
+  companyId?: string;
+  domain?: string;
   retryAfterMs?: number;
 }
 
@@ -62,6 +81,10 @@ export class NotifuseApiError extends Error {
   readonly permission?: string;
   readonly feature?: string;
   readonly requiredTier?: string;
+  /** The company that already holds the external_id or the domain. */
+  readonly companyId?: string;
+  /** The domain that already belongs to `companyId`. */
+  readonly domain?: string;
   readonly retryAfterMs?: number;
 
   constructor(details: NotifuseApiErrorDetails) {
@@ -74,6 +97,8 @@ export class NotifuseApiError extends Error {
     this.permission = details.permission;
     this.feature = details.feature;
     this.requiredTier = details.requiredTier;
+    this.companyId = details.companyId;
+    this.domain = details.domain;
     this.retryAfterMs = details.retryAfterMs;
   }
 
@@ -375,6 +400,9 @@ export class NotifuseClient {
           typeof parsed?.required_tier === 'string'
             ? parsed.required_tier
             : undefined,
+        companyId:
+          typeof parsed?.company_id === 'string' ? parsed.company_id : undefined,
+        domain: typeof parsed?.domain === 'string' ? parsed.domain : undefined,
         retryAfterMs,
       };
 
@@ -680,7 +708,8 @@ export class NotifuseClient {
       const allFailed =
         chunk.length > 1 &&
         ops.length > 0 &&
-        ops.every((op) => op.action === 'error');
+        ops.every((op) => op.action === 'error') &&
+        !isRefusedRowByRow(chunk, ops);
 
       if (!allFailed) {
         allOperations.push(...ops);
@@ -720,6 +749,131 @@ export class NotifuseClient {
     }
 
     return { created, updated, failed, operations: allOperations };
+  }
+
+  /**
+   * Whether this Notifuse has companies and the key may use them. Before 46.0 an unknown
+   * route answers 200 with an empty body, so only a real company list counts as a yes.
+   */
+  async getCompaniesSupport(): Promise<NotifuseCompaniesSupport> {
+    try {
+      const { data, rawValidJson } = await this.requestWithMeta<{ companies?: unknown }>(
+        'GET',
+        '/api/companies.list',
+        { query: { workspace_id: this.config.workspaceId, limit: 1 } },
+      );
+      return rawValidJson && 'companies' in data ? 'ok' : 'unsupported';
+    } catch (err) {
+      if (err instanceof NotifuseApiError) {
+        if (err.status === 403) return 'forbidden';
+        if (err.status === 404) return 'unsupported';
+      }
+      throw err;
+    }
+  }
+
+  async getCompany(
+    lookup: { id: string } | { external_id: string },
+  ): Promise<NotifuseCompany | null> {
+    try {
+      const res = await this.request<{ company?: NotifuseCompany | null }>(
+        'GET',
+        '/api/companies.get',
+        { query: { workspace_id: this.config.workspaceId, ...lookup } },
+      );
+      return res.company ?? null;
+    } catch (err) {
+      if (
+        err instanceof NotifuseApiError &&
+        err.status === 404 &&
+        /company not found/i.test(err.message)
+      ) {
+        return null;
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * Creates a company, and answers 409 with the `companyId` of the one that already holds the
+   * external_id or the first domain. Sent again after a lost answer, it gets that 409 too.
+   */
+  async createCompany(company: NotifuseCompanyInput): Promise<void> {
+    await this.request('POST', '/api/companies.upsert', {
+      body: { workspace_id: this.config.workspaceId, company, create_only: true },
+      idempotent: true,
+    });
+  }
+
+  async updateCompany(company: NotifuseCompanyInput & { id: string }): Promise<void> {
+    await this.request('POST', '/api/companies.upsert', {
+      body: { workspace_id: this.config.workspaceId, company },
+      idempotent: true,
+    });
+  }
+
+  /** Imports companies, and returns for each one the reason of its refusal, or null. */
+  async importCompanies(
+    companies: NotifuseCompanyInput[],
+  ): Promise<Array<string | null>> {
+    const reasons: Array<string | null> = [];
+    for (let i = 0; i < companies.length; i += COMPANY_IMPORT_CHUNK_SIZE) {
+      const chunk = companies.slice(i, i + COMPANY_IMPORT_CHUNK_SIZE);
+      const res = await this.request<{
+        results?: Array<{ index: number; action: string; error?: string }> | null;
+      }>('POST', '/api/companies.import', {
+        body: { workspace_id: this.config.workspaceId, companies: chunk },
+        idempotent: true,
+        timeoutMs: this.importTimeoutMs,
+      });
+      const byIndex = new Map((res.results ?? []).map((row) => [row.index, row]));
+      chunk.forEach((_, index) => {
+        const row = byIndex.get(index);
+        reasons.push(
+          row && row.action !== 'error' ? null : (row?.error ?? 'No result returned'),
+        );
+      });
+    }
+    return reasons;
+  }
+
+  /** Removes the links of contacts to one company. Links already gone are not an error. */
+  async unlinkCompanyContacts(companyExternalId: string, contactIds: string[]): Promise<void> {
+    const endpoint = '/api/companies.unlink';
+    for (let i = 0; i < contactIds.length; i += COMPANY_UNLINK_CHUNK_SIZE) {
+      let results: Array<{ status?: string; error?: string }>;
+      try {
+        const res = await this.request<{ results?: typeof results | null }>('POST', endpoint, {
+          body: {
+            workspace_id: this.config.workspaceId,
+            external_id: companyExternalId,
+            contacts: contactIds
+              .slice(i, i + COMPANY_UNLINK_CHUNK_SIZE)
+              .map((id) => ({ contact_id: id })),
+          },
+          idempotent: true,
+        });
+        results = res.results ?? [];
+      } catch (err) {
+        if (
+          err instanceof NotifuseApiError &&
+          err.status === 404 &&
+          /company not found/i.test(err.message)
+        ) {
+          return;
+        }
+        throw err;
+      }
+      // A write that failed on the server: worth another try, like a 503.
+      const failed = results.find((row) => row.status === 'error');
+      if (failed) {
+        throw new NotifuseApiError({
+          message: failed.error ?? 'Unlink failed',
+          status: 503,
+          endpoint,
+        });
+      }
+    }
   }
 
   async deleteContact(

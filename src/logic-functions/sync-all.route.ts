@@ -16,15 +16,15 @@ import {
   SYNC_ALL_ROUTE_UNIVERSAL_IDENTIFIER,
   SYNC_PAGE_WORKER_UNIVERSAL_IDENTIFIER,
 } from 'src/constants/universal-identifiers';
-import { readNotifuseConfig } from 'src/notifuse/config';
+import { describeTarget, readBooleanVar, readNotifuseConfig } from 'src/notifuse/config';
 import {
+  buildFirstPageJob,
   SYNC_WORKER_LIMITER,
   type EnqueueJobsFn,
-  type SyncPagePayload,
 } from 'src/sync/handlers';
 import { parseFieldMappingJson } from 'src/sync/mapping-schema';
+import { clearSyncIssues } from 'src/sync/sync-issues';
 import {
-  makeSafeJobId,
   startSyncRun,
   type KvStoreLike,
 } from 'src/sync/sync-lock';
@@ -73,18 +73,21 @@ export const handleSyncAllRoute = async (
       });
     }
 
+    // Every record goes through again: only the refusals of this run are worth showing.
+    await clearSyncIssues(deps.kv);
+
     await deps.enqueueJobs({
       logicFunctionUniversalIdentifier: SYNC_PAGE_WORKER_UNIVERSAL_IDENTIFIER,
       jobs: [
-        {
-          jobId: makeSafeJobId('sync', runId, 'p0'),
-          payload: {
+        buildFirstPageJob(
+          {
             mode: 'full',
+            target: describeTarget(configResult.config),
             runId,
             mappingRevision: mappingResult.config.revision,
-            pageIndex: 0,
-          } satisfies SyncPagePayload,
-        },
+          },
+          readBooleanVar(deps.env.COMPANY_SYNC_ENABLED),
+        ),
       ],
       retryLimit: 3,
       limiter: SYNC_WORKER_LIMITER,

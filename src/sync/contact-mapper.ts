@@ -125,7 +125,11 @@ const extractCompositeValue = (value: unknown): unknown => {
   const rec = value as Record<string, unknown>;
   // Twenty composite types
   if ('amountMicros' in rec) {
-    const rawMicros = Number(rec.amountMicros);
+    // An empty amount is no amount: Number() would read it as zero.
+    const rawMicros =
+      rec.amountMicros === null || rec.amountMicros === ''
+        ? Number.NaN
+        : Number(rec.amountMicros);
     if (Number.isFinite(rawMicros)) {
       return rawMicros / 1_000_000;
     }
@@ -163,6 +167,10 @@ const resolveSourceValue = (
 ): unknown => {
   const sourceRecord = ref.object === 'person' ? person : company;
   const raw = getByDotPath(sourceRecord, ref.path);
+  if (ref.path.endsWith('.amountMicros')) {
+    // The "Amount" choice of a currency field points at the micros themselves.
+    return extractCompositeValue({ amountMicros: raw ?? undefined });
+  }
   return extractCompositeValue(raw);
 };
 

@@ -75,6 +75,7 @@ const createMockListDeps = (listMapping: ListMappingConfig) => {
     fetchPeopleByCompanyIds: vi
       .fn()
       .mockResolvedValue({ records: [], endCursor: null, hasNextPage: false }),
+    fetchCompaniesPage: vi.fn().mockResolvedValue({ records: [], endCursor: null, hasNextPage: false }),
     fetchCompaniesByIds: vi.fn().mockResolvedValue(new Map()),
     fetchOpportunitiesForPeople: vi.fn().mockResolvedValue([]),
     fetchUpdatedCompanyIds: vi

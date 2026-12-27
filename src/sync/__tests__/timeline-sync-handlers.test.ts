@@ -113,6 +113,7 @@ const makeReader = (options: {
       endCursor: null,
       hasNextPage: false,
     })),
+    fetchCompaniesPage: vi.fn().mockResolvedValue({ records: [], endCursor: null, hasNextPage: false }),
     fetchCompaniesByIds: vi.fn(async () => new Map()),
     fetchOpportunitiesForPeople: vi.fn(async () => []),
     fetchUpdatedCompanyIds: vi.fn(async () => ({

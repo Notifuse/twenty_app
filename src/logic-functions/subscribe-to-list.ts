@@ -1,5 +1,5 @@
 import { defineLogicFunction } from 'twenty-sdk/define';
-import { enqueueJobs, type RoutePayload } from 'twenty-sdk/logic-function';
+import { enqueueJobs, kv, type RoutePayload } from 'twenty-sdk/logic-function';
 
 import { toErrorResponse } from 'src/auth/authorize';
 import { LIST_MEMBERSHIP_ROUTE_UNIVERSAL_IDENTIFIER } from 'src/constants/universal-identifiers';
@@ -16,6 +16,7 @@ const handler = async (event: RoutePayload) => {
       querySelectedPeople: createDelegatedPeopleQuery(),
       reader: createDelegatedReader(),
       enqueueJobs,
+      kv,
     });
   } catch (err) {
     return toErrorResponse(err);

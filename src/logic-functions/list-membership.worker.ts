@@ -1,5 +1,5 @@
 import { defineLogicFunction } from 'twenty-sdk/define';
-import { enqueueJobs } from 'twenty-sdk/logic-function';
+import { enqueueJobs, kv } from 'twenty-sdk/logic-function';
 
 import { LIST_MEMBERSHIP_WORKER_UNIVERSAL_IDENTIFIER } from 'src/constants/universal-identifiers';
 import {
@@ -15,6 +15,7 @@ const handler = async (payload: ListMembershipWorkerPayload) =>
     querySelectedPeople: createDelegatedPeopleQuery(),
     reader: createDelegatedReader(),
     enqueueJobs,
+    kv,
   });
 
 export default defineLogicFunction({

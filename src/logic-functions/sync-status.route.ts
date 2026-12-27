@@ -22,6 +22,7 @@ import {
   readListSyncStatus,
 } from 'src/sync/list-sync-lock';
 import { parseFieldMappingJson } from 'src/sync/mapping-schema';
+import { readSyncIssues } from 'src/sync/sync-issues';
 import {
   isSyncLeaseActive,
   readSyncStatus,
@@ -63,12 +64,18 @@ export const handleSyncStatusRoute = async (
           .catch(() => ({} as Record<string, string>))
       : Promise.resolve({} as Record<string, string>);
 
-    const [syncStatus, listSyncStatus, timelineSyncStatus, customFieldLabels] =
-      await Promise.all([
+    const [
+      syncStatus,
+      listSyncStatus,
+      timelineSyncStatus,
+      customFieldLabels,
+      syncIssues,
+    ] = await Promise.all([
         readSyncStatus(deps.kv),
         readListSyncStatus(deps.kv),
         readTimelineSyncStatus(deps.kv),
         customFieldLabelsPromise,
+        readSyncIssues(deps.kv),
       ]);
     const active = isSyncLeaseActive(syncStatus, nowMs);
     const listSyncActive = isListSyncLeaseActive(listSyncStatus, nowMs);
@@ -81,12 +88,15 @@ export const handleSyncStatusRoute = async (
           ).length
         : 0;
 
+    const companySyncEnabled = readBooleanVar(deps.env.COMPANY_SYNC_ENABLED);
+
     return {
       configured: configResult.configured,
       hasApiKey: Boolean(deps.env.NOTIFUSE_API_KEY?.trim()),
       missing: configResult.configured ? [] : configResult.missing,
       invalid: configResult.configured ? null : (configResult.invalid ?? null),
       syncEnabled: readBooleanVar(deps.env.CONTACT_SYNC_ENABLED),
+      companySyncEnabled,
       syncDeleteEnabled: readBooleanVar(deps.env.SYNC_DELETE_ENABLED),
       workflowActionsEnabled: readBooleanVar(deps.env.WORKFLOW_ACTIONS_ENABLED),
       mappingValid: mappingResult.ok,
@@ -100,6 +110,10 @@ export const handleSyncStatusRoute = async (
       timelineSyncError: timelineSyncResult.ok ? null : timelineSyncResult.error,
       timelineSyncConfig: timelineSyncResult.ok ? timelineSyncResult.config : null,
       customFieldLabels,
+      // What concerns companies no longer matters once they are not synced.
+      syncIssues: companySyncEnabled
+        ? syncIssues
+        : syncIssues.filter((issue) => issue.kind === 'contact'),
       syncStatus: {
         ...syncStatus,
         inProgress: active,

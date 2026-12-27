@@ -68,10 +68,16 @@ export interface TwentySyncReader {
     config: FieldMappingConfig,
     opts?: { cursor?: string | null; limit?: number },
   ): Promise<RestPageResponse<TwentyRecordMap>>;
+  /** Reads nothing when the contact mapping uses no Company field, unless `always` is set. */
   fetchCompaniesByIds(
     ids: string[],
     config: FieldMappingConfig,
+    opts?: { always?: boolean },
   ): Promise<Map<string, TwentyRecordMap>>;
+  fetchCompaniesPage(opts?: {
+    cursor?: string | null;
+    updatedAfter?: string | null;
+  }): Promise<RestPageResponse<TwentyRecordMap>>;
   fetchOpportunitiesForPeople(
     personIds: string[],
     companyIds: string[],
@@ -264,10 +270,11 @@ export class DefaultTwentySyncReader implements TwentySyncReader {
   async fetchCompaniesByIds(
     ids: string[],
     config: FieldMappingConfig,
+    opts: { always?: boolean } = {},
   ): Promise<Map<string, TwentyRecordMap>> {
     const { usesCompany } = getMappedFieldsByObject(config);
     const map = new Map<string, TwentyRecordMap>();
-    if (!usesCompany) return map;
+    if (!usesCompany && !opts.always) return map;
 
     for (const group of chunkIds(ids, PERSON_ID_CHUNK_SIZE)) {
       const res = await this.rest.get<RawRestListEnvelope>('/rest/companies', {
@@ -284,6 +291,22 @@ export class DefaultTwentySyncReader implements TwentySyncReader {
       }
     }
     return map;
+  }
+
+  async fetchCompaniesPage(
+    opts: { cursor?: string | null; updatedAfter?: string | null } = {},
+  ): Promise<RestPageResponse<TwentyRecordMap>> {
+    const res = await this.rest.get<RawRestListEnvelope>('/rest/companies', {
+      query: {
+        depth: 0,
+        limit: REST_PAGE_LIMIT,
+        ...(opts.cursor ? { starting_after: opts.cursor } : {}),
+        ...(opts.updatedAfter
+          ? { filter: `updatedAt[gte]:"${assertSafeTimestamp(opts.updatedAfter)}"` }
+          : {}),
+      },
+    });
+    return extractRestRecords<TwentyRecordMap>(res, 'companies');
   }
 
   private async fetchOpportunitiesByFilter(

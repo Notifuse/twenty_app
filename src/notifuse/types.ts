@@ -37,7 +37,40 @@ export interface NotifuseContactInput {
   custom_json_3?: Record<string, unknown>;
   custom_json_4?: Record<string, unknown>;
   custom_json_5?: Record<string, unknown>;
+  /** Links added or updated, never removed. Notifuse 46.0 or later. */
+  companies?: NotifuseContactCompanyInput[];
 }
+
+export interface NotifuseContactCompanyInput {
+  external_id: string;
+  role?: string;
+  set_primary?: boolean;
+}
+
+export interface NotifuseCompanyInput {
+  id?: string;
+  external_id?: string;
+  name?: string;
+  employee_count?: number;
+  annual_revenue?: number;
+  address_line_1?: string;
+  address_line_2?: string;
+  postcode?: string;
+  city?: string;
+  state?: string;
+  country?: string;
+  /** Replaces the company's whole list. */
+  domains?: string[];
+}
+
+export interface NotifuseCompany {
+  id: string;
+  external_id?: string | null;
+  name: string;
+  domains?: string[] | null;
+}
+
+export type NotifuseCompaniesSupport = 'ok' | 'unsupported' | 'forbidden';
 
 export type NotifuseContactListStatus =
   | 'active'
@@ -82,6 +115,8 @@ export interface NotifuseContact {
 }
 
 export interface NotifuseImportOperation {
+  /** Given by Notifuse 46.0 for a contact it stored. */
+  contact_id?: string;
   email: string;
   action: 'create' | 'update' | 'error';
   error?: string;
