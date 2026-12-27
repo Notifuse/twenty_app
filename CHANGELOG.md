@@ -2,7 +2,7 @@
 
 All notable changes to this application are documented in this file.
 
-## 1.2.0 (unreleased)
+## 1.2.0 (2026-12-27)
 
 - Added company sync (`COMPANY_SYNC_ENABLED`, off by default, requires Notifuse 46.0 or later). Twenty Companies are created and updated in Notifuse, and each contact is linked to its company with the job title as its role. When a Person changes company, the link to the previous one is removed; links added in Notifuse stay.
 - Settings now list the People and Companies that Notifuse refused, with the reason. Notifuse 46.0 refuses a contact whose email and `external_id` belong to two different contacts.
