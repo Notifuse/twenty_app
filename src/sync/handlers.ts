@@ -4,12 +4,16 @@ import {
   SYNC_PAGE_WORKER_UNIVERSAL_IDENTIFIER,
 } from 'src/constants/universal-identifiers';
 import { NotifuseApiError, NotifuseClient } from 'src/notifuse/client';
-import { readBooleanVar, readNotifuseConfig } from 'src/notifuse/config';
-import { type NotifuseContactInput } from 'src/notifuse/types';
+import { describeTarget, readBooleanVar, readNotifuseConfig } from 'src/notifuse/config';
+import { COMPANY_SYNC_FIELDS } from 'src/sync/company-mapper';
 import {
-  mapPersonToNotifuseContact,
+  checkCompanySupport,
+  COMPANIES_FAILED_REF,
+  companiesFailedIssue,
+  syncCompanyRecords,
+} from 'src/sync/company-sync';
+import {
   normalizeAndValidateEmail,
-  type TwentyOpportunityRecord,
   type TwentyRecordMap,
 } from 'src/sync/contact-mapper';
 import {
@@ -17,6 +21,11 @@ import {
   parseFieldMappingJson,
   type FieldMappingConfig,
 } from 'src/sync/mapping-schema';
+import {
+  buildPersonContacts,
+  importPersonContacts,
+} from 'src/sync/people-import';
+import { recordSyncOutcome } from 'src/sync/sync-issues';
 import {
   finishSyncRun,
   makeSafeJobId,
@@ -51,7 +60,14 @@ export interface SyncRuntimeDeps {
 }
 
 export interface SyncPagePayload {
-  mode: 'full' | 'incremental' | 'company';
+  /** `left_company` removes the links to the companies that People have left. */
+  mode: 'full' | 'incremental' | 'company' | 'left_company';
+  /** The Notifuse workspace the run was started for: it stops if the settings change. */
+  target?: string;
+  /** For `left_company`: the companies each Person moved between, the current one included. */
+  leftCompanies?: Record<string, string[]>;
+  /** Companies go first, so that contacts find them. Absent means people. */
+  phase?: 'companies' | 'people';
   runId: string;
   mappingRevision: number;
   pageIndex: number;
@@ -62,24 +78,25 @@ export interface SyncPagePayload {
 }
 
 export const SYNC_WORKER_LIMITER = { max: 6, durationMs: 60_000 };
+/** Jobs with the same limits share one schedule: these must not delay the pages of a sync. */
+const LEFT_COMPANY_LIMITER = { max: 60, durationMs: 60_000 };
 const COMPANY_BATCH_PER_JOB = 25;
 const NIGHTLY_DEFAULT_WINDOW_MS = 25 * 60 * 60 * 1000;
 const NIGHTLY_OVERLAP_MS = 5 * 60 * 1000;
 
+export interface ReadySyncRuntime {
+  ready: true;
+  client: NotifuseClient;
+  mapping: FieldMappingConfig;
+  deleteEnabled: boolean;
+  companySync: boolean;
+  target: string;
+}
+
 export const loadSyncRuntime = (
   deps: SyncRuntimeDeps,
   opts: { requireSyncEnabled?: boolean } = {},
-):
-  | {
-      ready: false;
-      reason: string;
-    }
-  | {
-      ready: true;
-      client: NotifuseClient;
-      mapping: FieldMappingConfig;
-      deleteEnabled: boolean;
-    } => {
+): { ready: false; reason: string } | ReadySyncRuntime => {
   if (
     opts.requireSyncEnabled !== false &&
     !readBooleanVar(deps.env.CONTACT_SYNC_ENABLED)
@@ -106,84 +123,70 @@ export const loadSyncRuntime = (
     client,
     mapping: mappingResult.config,
     deleteEnabled: readBooleanVar(deps.env.SYNC_DELETE_ENABLED),
+    companySync: readBooleanVar(deps.env.COMPANY_SYNC_ENABLED),
+    target: describeTarget(configResult.config),
+  };
+};
+
+const importPeople = async (
+  people: TwentyRecordMap[],
+  runtime: ReadySyncRuntime,
+  deps: SyncRuntimeDeps,
+) => {
+  const { entries, skipped } = await buildPersonContacts(
+    people,
+    runtime.mapping,
+    deps.reader,
+  );
+  const summary = await importPersonContacts(entries, {
+    client: runtime.client,
+    reader: deps.reader,
+    mapping: runtime.mapping,
+    companySync: runtime.companySync,
+    kv: deps.kv,
+    now: deps.now?.(),
+  });
+
+  return {
+    counts: {
+      synced: summary.created + summary.updated,
+      failed: summary.failed,
+      skipped,
+    },
+    companiesFailed: summary.companiesFailed,
+    linkedContactIds: summary.linkedContactIds,
+    duplicatePersonIds: summary.duplicatePersonIds,
   };
 };
 
 export const syncPeopleRecords = async (
   people: TwentyRecordMap[],
-  mapping: FieldMappingConfig,
-  reader: TwentySyncReader,
-  client: NotifuseClient,
-): Promise<{ synced: number; failed: number; skipped: number }> => {
-  if (people.length === 0) {
-    return { synced: 0, failed: 0, skipped: 0 };
+  runtime: ReadySyncRuntime,
+  deps: SyncRuntimeDeps,
+): Promise<{ synced: number; failed: number; skipped: number }> =>
+  (await importPeople(people, runtime, deps)).counts;
+
+const syncCompanies = async (
+  companies: TwentyRecordMap[],
+  runtime: ReadySyncRuntime,
+  deps: SyncRuntimeDeps,
+): Promise<{ supported: boolean; synced: number; failed: number }> => {
+  const support = await checkCompanySupport(runtime.client);
+  if (!support.supported) {
+    await recordSyncOutcome(deps.kv, { ...support, now: deps.now?.() });
+    return { supported: false, synced: 0, failed: 0 };
   }
-
-  const { usesCompany, usesOpportunities } = getMappedFieldsByObject(mapping);
-
-  const personIds: string[] = [];
-  const companyIds: string[] = [];
-  for (const person of people) {
-    if (typeof person.id === 'string') personIds.push(person.id);
-    if (typeof person.companyId === 'string' && person.companyId) {
-      companyIds.push(person.companyId);
-    }
-  }
-
-  const companiesById = usesCompany
-    ? await reader.fetchCompaniesByIds(companyIds, mapping)
-    : new Map<string, TwentyRecordMap>();
-
-  const opportunities = usesOpportunities
-    ? await reader.fetchOpportunitiesForPeople(personIds, companyIds)
-    : [];
-
-  const oppByPerson = new Map<string, TwentyOpportunityRecord[]>();
-  const oppByCompany = new Map<string, TwentyOpportunityRecord[]>();
-  for (const opp of opportunities) {
-    if (opp.pointOfContactId) {
-      const list = oppByPerson.get(opp.pointOfContactId) ?? [];
-      list.push(opp);
-      oppByPerson.set(opp.pointOfContactId, list);
-    }
-    if (opp.companyId) {
-      const list = oppByCompany.get(opp.companyId) ?? [];
-      list.push(opp);
-      oppByCompany.set(opp.companyId, list);
-    }
-  }
-
-  const payloads: NotifuseContactInput[] = [];
-  let skipped = 0;
-
-  for (const person of people) {
-    const companyId = typeof person.companyId === 'string' ? person.companyId : '';
-    const company = companyId ? companiesById.get(companyId) : undefined;
-    const personId = typeof person.id === 'string' ? person.id : '';
-
-    const personOpps = [
-      ...(personId ? (oppByPerson.get(personId) ?? []) : []),
-      ...(companyId ? (oppByCompany.get(companyId) ?? []) : []),
-    ];
-
-    const mapped = mapPersonToNotifuseContact(person, company, personOpps, mapping);
-    if (!mapped) {
-      skipped += 1;
-      continue;
-    }
-    payloads.push(mapped);
-  }
-
-  if (payloads.length === 0) {
-    return { synced: 0, failed: 0, skipped };
-  }
-
-  const summary = await client.importContacts(payloads);
-  return {
-    synced: summary.created + summary.updated,
-    failed: summary.failed,
-    skipped,
-  };
+  const result = await syncCompanyRecords(companies, runtime.client);
+  await recordSyncOutcome(deps.kv, {
+    issues: result.issues,
+    resolved: [
+      ...support.resolved,
+      COMPANIES_FAILED_REF,
+      ...result.resolved,
+    ],
+    now: deps.now?.(),
+  });
+  return { supported: true, synced: result.accepted.size, failed: result.failed };
 };
 
 const rethrowIfRetryable = (err: unknown): never => {
@@ -211,6 +214,103 @@ export interface GenericRecordEventItem {
   };
 }
 
+const readEventRecordId = (evt: GenericRecordEventItem): string | undefined =>
+  evt.recordId ??
+  (typeof evt.properties?.after?.id === 'string' ? evt.properties.after.id : undefined);
+
+/** An event that does not say which fields changed counts as touching all of them. */
+const touchesAnyField = (
+  evt: GenericRecordEventItem,
+  fields: ReadonlySet<string>,
+): boolean => {
+  const updated = evt.properties?.updatedFields;
+  if (!Array.isArray(updated) || updated.length === 0) return true;
+  return updated.some((field) => fields.has(field));
+};
+
+/** Only the event knows the previous company: a job of its own retries until it is unlinked. */
+const enqueueLeftCompanies = async (
+  leftCompanies: Record<string, string[]>,
+  runtime: ReadySyncRuntime,
+  deps: SyncRuntimeDeps,
+): Promise<void> => {
+  await deps.enqueueJobs({
+    logicFunctionUniversalIdentifier: SYNC_PAGE_WORKER_UNIVERSAL_IDENTIFIER,
+    jobs: [
+      {
+        payload: {
+          mode: 'left_company',
+          target: runtime.target,
+          runId: `left_${(deps.now ?? Date.now)()}`,
+          mappingRevision: runtime.mapping.revision,
+          pageIndex: 0,
+          leftCompanies,
+        } satisfies SyncPagePayload,
+      },
+    ],
+    retryLimit: 3,
+    limiter: LEFT_COMPANY_LIMITER,
+  });
+};
+
+const MAX_COMPANY_MOVES = 3;
+
+/**
+ * Removes the links to the companies that People have left. Links added in Notifuse to other
+ * companies are never touched. A Person can move again while this runs, or an older import
+ * can end late, so each round imports the People again, removes the links, then reads Twenty
+ * once more, until it still has the company that was imported.
+ */
+const unlinkLeftCompanies = async (
+  leftCompanies: Record<string, string[]>,
+  runtime: ReadySyncRuntime,
+  deps: SyncRuntimeDeps,
+): Promise<{ unlinked: number }> => {
+  const left = new Map(
+    Object.entries(leftCompanies).map(([personId, ids]) => [personId, new Set(ids)]),
+  );
+  const current = new Map<string, string>();
+  let unlinked = 0;
+
+  for (let round = 0; round < MAX_COMPANY_MOVES; round += 1) {
+    const people = await deps.reader.fetchPeopleByIds(Array.from(left.keys()), runtime.mapping);
+    const moved = people.filter(
+      (person) => current.get(String(person.id)) !== asId(person.companyId),
+    );
+    if (moved.length === 0) break;
+
+    const { companiesFailed, linkedContactIds } = await importPeople(moved, runtime, deps);
+    if (companiesFailed) {
+      throw new RetryableLogicFunctionError('The company routes of Notifuse failed');
+    }
+
+    const contactsByCompany = new Map<string, string[]>();
+    for (const person of moved) {
+      const personId = String(person.id);
+      const companyId = asId(person.companyId);
+      current.set(personId, companyId);
+      const companies = left.get(personId)!.add(companyId);
+      // A refused contact is left alone: its email can be the one of another contact.
+      const contactId = linkedContactIds.get(personId);
+      if (!contactId) continue;
+      for (const id of companies) {
+        if (!id || id === companyId) continue;
+        contactsByCompany.set(id, [...(contactsByCompany.get(id) ?? []), contactId]);
+        unlinked += 1;
+      }
+    }
+    for (const [companyId, contactIds] of contactsByCompany) {
+      await runtime.client.unlinkCompanyContacts(companyId, contactIds);
+    }
+  }
+  return { unlinked };
+};
+
+const asId = (value: unknown): string => (typeof value === 'string' ? value : '');
+
+/** Person fields a company link is made of. */
+const COMPANY_LINK_FIELDS = ['company', 'companyId', 'jobTitle'];
+
 export const handlePeopleUpsertEvents = async (
   events: GenericRecordEventItem[],
   deps: SyncRuntimeDeps,
@@ -220,25 +320,27 @@ export const handlePeopleUpsertEvents = async (
   if (!runtime.ready) return { skipped: runtime.reason };
 
   const { personFields } = getMappedFieldsByObject(runtime.mapping);
+  const watchedFields = new Set([
+    ...personFields,
+    ...(runtime.companySync ? COMPANY_LINK_FIELDS : []),
+  ]);
   const recordIds: string[] = [];
+  const leftCompanies: Record<string, string[]> = {};
 
   for (const evt of events) {
-    const id =
-      evt.recordId ??
-      (typeof evt.properties?.after?.id === 'string'
-        ? evt.properties.after.id
-        : undefined);
+    const id = readEventRecordId(evt);
     if (!id) continue;
-
-    if (opts.filterByUpdatedFields) {
-      const updated = evt.properties?.updatedFields;
-      if (Array.isArray(updated) && updated.length > 0) {
-        const touchesMapped = updated.some((field) => personFields.has(field));
-        if (!touchesMapped) continue;
-      }
-    }
+    if (opts.filterByUpdatedFields && !touchesAnyField(evt, watchedFields)) continue;
 
     recordIds.push(id);
+
+    const { before, after } = evt.properties ?? {};
+    const from = asId(before?.companyId);
+    const to = asId(after?.companyId);
+    if (runtime.companySync && before && after && from !== to) {
+      // The new company too: an import that ends late can link it after the Person left it.
+      leftCompanies[id] = [...(leftCompanies[id] ?? []), from, to].filter(Boolean);
+    }
   }
 
   if (recordIds.length === 0) {
@@ -247,14 +349,17 @@ export const handlePeopleUpsertEvents = async (
 
   try {
     const people = await deps.reader.fetchPeopleByIds(recordIds, runtime.mapping);
-    return await syncPeopleRecords(
-      people,
-      runtime.mapping,
-      deps.reader,
-      runtime.client,
-    );
+    const { counts, duplicatePersonIds } = await importPeople(people, runtime, deps);
+    // The contact is the one of another Person: the job would import this one over it.
+    for (const id of duplicatePersonIds) delete leftCompanies[id];
+    return counts;
   } catch (err) {
     return rethrowIfRetryable(err);
+  } finally {
+    // Even after an import that failed: no other run knows which company was left.
+    if (Object.keys(leftCompanies).length > 0) {
+      await enqueueLeftCompanies(leftCompanies, runtime, deps);
+    }
   }
 };
 
@@ -310,6 +415,36 @@ export const handlePeopleDestroyedEvents = async (
   return { deleted, skipped };
 };
 
+const syncCompanyIds = async (
+  ids: string[],
+  runtime: ReadySyncRuntime,
+  deps: SyncRuntimeDeps,
+) => {
+  try {
+    const companies = await deps.reader.fetchCompaniesByIds(ids, runtime.mapping, {
+      always: true,
+    });
+    return await syncCompanies(Array.from(companies.values()), runtime, deps);
+  } catch (err) {
+    return rethrowIfRetryable(err);
+  }
+};
+
+export const handleCompanyCreatedEvents = async (
+  events: GenericRecordEventItem[],
+  deps: SyncRuntimeDeps,
+) => {
+  const runtime = loadSyncRuntime(deps);
+  if (!runtime.ready) return { skipped: runtime.reason };
+  if (!runtime.companySync) return { skipped: 'company_sync_disabled' };
+
+  const ids = events.map(readEventRecordId).filter((id): id is string => Boolean(id));
+  if (ids.length === 0) return { synced: 0, failed: 0 };
+
+  const { synced, failed } = await syncCompanyIds(ids, runtime, deps);
+  return { synced, failed };
+};
+
 export const handleCompanyUpdatedEvents = async (
   events: GenericRecordEventItem[],
   deps: SyncRuntimeDeps,
@@ -318,29 +453,34 @@ export const handleCompanyUpdatedEvents = async (
   if (!runtime.ready) return { skipped: runtime.reason };
 
   const { companyFields, usesCompany } = getMappedFieldsByObject(runtime.mapping);
-  if (!usesCompany) return { skipped: 'company_unmapped' };
+  if (!usesCompany && !runtime.companySync) return { skipped: 'company_unmapped' };
 
-  const companyIds: string[] = [];
-  for (const evt of events) {
-    const id =
-      evt.recordId ??
-      (typeof evt.properties?.after?.id === 'string'
-        ? evt.properties.after.id
-        : undefined);
-    if (!id) continue;
+  const idsTouching = (fields: ReadonlySet<string>): string[] =>
+    Array.from(
+      new Set(
+        events
+          .filter((evt) => touchesAnyField(evt, fields))
+          .map(readEventRecordId)
+          .filter((id): id is string => Boolean(id)),
+      ),
+    );
 
-    const updated = evt.properties?.updatedFields;
-    if (Array.isArray(updated) && updated.length > 0) {
-      const touchesMapped = updated.some((field) => companyFields.has(field));
-      if (!touchesMapped) continue;
-    }
-    companyIds.push(id);
-  }
+  // The contacts first: they do not depend on the company calls.
+  const uniqueCompanyIds = usesCompany ? idsTouching(companyFields) : [];
+  const enqueued = await enqueuePeopleOfCompanies(uniqueCompanyIds, runtime, deps);
 
-  const uniqueCompanyIds = Array.from(new Set(companyIds));
-  if (uniqueCompanyIds.length === 0) {
-    return { enqueued: 0 };
-  }
+  const syncedIds = runtime.companySync ? idsTouching(COMPANY_SYNC_FIELDS) : [];
+  if (syncedIds.length > 0) await syncCompanyIds(syncedIds, runtime, deps);
+
+  return { enqueued };
+};
+
+const enqueuePeopleOfCompanies = async (
+  uniqueCompanyIds: string[],
+  runtime: ReadySyncRuntime,
+  deps: SyncRuntimeDeps,
+): Promise<number> => {
+  if (uniqueCompanyIds.length === 0) return 0;
 
   const now = (deps.now ?? Date.now)();
   const jobs: Array<{ payload: Record<string, unknown>; jobId: string }> = [];
@@ -352,6 +492,7 @@ export const handleCompanyUpdatedEvents = async (
       jobId: makeSafeJobId('sync', runId, 'p0'),
       payload: {
         mode: 'company',
+        target: runtime.target,
         runId,
         mappingRevision: runtime.mapping.revision,
         pageIndex: 0,
@@ -367,7 +508,7 @@ export const handleCompanyUpdatedEvents = async (
     limiter: SYNC_WORKER_LIMITER,
   });
 
-  return { enqueued: jobs.length };
+  return jobs.length;
 };
 
 export const handleOpportunityEvents = async (
@@ -404,12 +545,7 @@ export const handleOpportunityEvents = async (
         Array.from(personIds),
         runtime.mapping,
       );
-      const res = await syncPeopleRecords(
-        people,
-        runtime.mapping,
-        deps.reader,
-        runtime.client,
-      );
+      const res = await syncPeopleRecords(people, runtime, deps);
       directSynced = res.synced;
     } catch (err) {
       rethrowIfRetryable(err);
@@ -427,6 +563,7 @@ export const handleOpportunityEvents = async (
         jobId: makeSafeJobId('sync', runId, 'p0'),
         payload: {
           mode: 'company',
+          target: runtime.target,
           runId,
           mappingRevision: runtime.mapping.revision,
           pageIndex: 0,
@@ -445,6 +582,86 @@ export const handleOpportunityEvents = async (
   return { directSynced, enqueuedCompanies: companyList.length };
 };
 
+/** The first job of a run that reads every Person: the companies first when they are synced. */
+export const buildFirstPageJob = (
+  payload: Omit<SyncPagePayload, 'phase' | 'pageIndex' | 'cursor'>,
+  companySync: boolean,
+): { jobId: string; payload: Record<string, unknown> } => ({
+  jobId: makeSafeJobId('sync', payload.runId, companySync ? 'c0' : 'p0'),
+  payload: {
+    ...payload,
+    ...(companySync ? { phase: 'companies' as const } : {}),
+    pageIndex: 0,
+  } satisfies SyncPagePayload,
+});
+
+/** The next nightly run starts from the same time as this one. */
+const keepPeriodOpen = (payload: SyncPagePayload): Partial<SyncPagePayload> => ({
+  advanceNightlyCursorTo: payload.updatedAfter ?? null,
+});
+
+/** Syncs one page of companies, then queues the next one, or the first page of people. */
+const runCompaniesPage = async (
+  payload: SyncPagePayload,
+  runtime: ReadySyncRuntime,
+  deps: SyncRuntimeDeps,
+) => {
+  let synced = 0;
+  let failed = 0;
+  let nextCursor: string | null = null;
+  let completed = true;
+
+  if (runtime.companySync) {
+    const page = await deps.reader.fetchCompaniesPage({
+      cursor: payload.cursor ?? null,
+      updatedAfter: payload.mode === 'incremental' ? (payload.updatedAfter ?? null) : null,
+    });
+    try {
+      const res = await syncCompanies(page.records, runtime, deps);
+      synced = res.synced;
+      failed = res.failed;
+      if (res.supported && page.hasNextPage) nextCursor = page.endCursor;
+    } catch (err) {
+      if (!(err instanceof NotifuseApiError) || err.isRetryable) throw err;
+      // The contacts do not wait for the companies. The next nightly run covers this period
+      // again, companies included.
+      completed = false;
+      await recordSyncOutcome(deps.kv, {
+        issues: [companiesFailedIssue(err)],
+        resolved: [],
+        now: deps.now?.(),
+      });
+    }
+    await updateSyncHeartbeat(deps.kv, {
+      runId: payload.runId,
+      companySyncedDelta: synced,
+      companyErrorDelta: failed,
+      now: (deps.now ?? Date.now)(),
+    });
+  }
+
+  const pageIndex = nextCursor ? payload.pageIndex + 1 : 0;
+  await deps.enqueueJobs({
+    logicFunctionUniversalIdentifier: SYNC_PAGE_WORKER_UNIVERSAL_IDENTIFIER,
+    jobs: [
+      {
+        jobId: makeSafeJobId('sync', payload.runId, `${nextCursor ? 'c' : 'p'}${pageIndex}`),
+        payload: {
+          ...payload,
+          phase: nextCursor ? 'companies' : 'people',
+          pageIndex,
+          cursor: nextCursor,
+          ...(completed ? {} : keepPeriodOpen(payload)),
+        } satisfies SyncPagePayload,
+      },
+    ],
+    retryLimit: 3,
+    limiter: SYNC_WORKER_LIMITER,
+  });
+
+  return { synced, failed, hasNextPage: Boolean(nextCursor) };
+};
+
 export const handleSyncPageWorker = async (
   payload: SyncPagePayload,
   deps: SyncRuntimeDeps,
@@ -456,8 +673,32 @@ export const handleSyncPageWorker = async (
     return { skipped: runtime.reason };
   }
 
+  const tracksRun = payload.mode === 'full' || payload.mode === 'incremental';
+
+  // A run never goes on in another workspace than the one it was started for.
+  if (payload.target !== undefined && payload.target !== runtime.target) {
+    if (tracksRun) {
+      await finishSyncRun(deps.kv, {
+        runId: payload.runId,
+        lastError: 'Stopped because the Notifuse workspace changed',
+        now: (deps.now ?? Date.now)(),
+      });
+    }
+    return { skipped: 'target_changed' };
+  }
+
+  if (payload.mode === 'left_company') {
+    if (!runtime.companySync) return { skipped: 'company_sync_disabled' };
+    try {
+      return await unlinkLeftCompanies(payload.leftCompanies ?? {}, runtime, deps);
+    } catch (err) {
+      // No later run would remove these links: any failure is worth a retry.
+      throw new RetryableLogicFunctionError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
   if (runtime.mapping.revision !== payload.mappingRevision) {
-    if (payload.mode !== 'company') {
+    if (tracksRun) {
       await finishSyncRun(deps.kv, {
         runId: payload.runId,
         lastError: 'Stopped because field mapping configuration changed',
@@ -467,7 +708,7 @@ export const handleSyncPageWorker = async (
     return { skipped: 'mapping_revision_changed' };
   }
 
-  if (payload.mode !== 'company') {
+  if (tracksRun) {
     const currentStatus = await readSyncStatus(deps.kv);
     if (currentStatus.runId && currentStatus.runId !== payload.runId) {
       return { skipped: 'superseded_run' };
@@ -475,6 +716,10 @@ export const handleSyncPageWorker = async (
   }
 
   try {
+    if (payload.phase === 'companies') {
+      return await runCompaniesPage(payload, runtime, deps);
+    }
+
     const page =
       payload.mode === 'company'
         ? await deps.reader.fetchPeopleByCompanyIds(
@@ -488,14 +733,10 @@ export const handleSyncPageWorker = async (
               payload.mode === 'incremental' ? payload.updatedAfter ?? null : null,
           });
 
-    const res = await syncPeopleRecords(
-      page.records,
-      runtime.mapping,
-      deps.reader,
-      runtime.client,
-    );
+    const { counts: res, companiesFailed } = await importPeople(page.records, runtime, deps);
+    const next = companiesFailed ? { ...payload, ...keepPeriodOpen(payload) } : payload;
 
-    if (payload.mode !== 'company') {
+    if (tracksRun) {
       await updateSyncHeartbeat(deps.kv, {
         runId: payload.runId,
         syncedDelta: res.synced,
@@ -512,7 +753,7 @@ export const handleSyncPageWorker = async (
           {
             jobId: makeSafeJobId('sync', payload.runId, `p${nextPageIndex}`),
             payload: {
-              ...payload,
+              ...next,
               pageIndex: nextPageIndex,
               cursor: page.endCursor,
             },
@@ -521,14 +762,14 @@ export const handleSyncPageWorker = async (
         retryLimit: 3,
         limiter: SYNC_WORKER_LIMITER,
       });
-    } else if (payload.mode !== 'company') {
+    } else if (tracksRun) {
       // Only mark the run complete on the final page (never in a per-page finally).
       await finishSyncRun(deps.kv, {
         runId: payload.runId,
         lastError: null,
         advanceNightlyCursorTo:
           payload.mode === 'incremental'
-            ? payload.advanceNightlyCursorTo ?? null
+            ? next.advanceNightlyCursorTo ?? null
             : null,
         now: (deps.now ?? Date.now)(),
       });
@@ -546,7 +787,7 @@ export const handleSyncPageWorker = async (
     ) {
       throw new RetryableLogicFunctionError(err.message);
     }
-    if (payload.mode !== 'company') {
+    if (tracksRun) {
       await finishSyncRun(deps.kv, {
         runId: payload.runId,
         lastError: err instanceof Error ? err.message : 'Sync worker failed',
@@ -573,27 +814,28 @@ export const handleNightlyIncrementalCron = async (deps: SyncRuntimeDeps) => {
     runId,
     mode: 'incremental',
     mappingRevision: runtime.mapping.revision,
+    nightlyStart: updatedAfter,
     now: nowMs,
   });
   if (!acquired.started) {
     return { skipped: 'sync_already_in_progress', runId: acquired.status.runId };
   }
 
-  // Enqueue first incremental People page.
+  // Enqueue the first incremental page.
   await deps.enqueueJobs({
     logicFunctionUniversalIdentifier: SYNC_PAGE_WORKER_UNIVERSAL_IDENTIFIER,
     jobs: [
-      {
-        jobId: makeSafeJobId('sync', runId, 'p0'),
-        payload: {
+      buildFirstPageJob(
+        {
           mode: 'incremental',
+          target: runtime.target,
           runId,
           mappingRevision: runtime.mapping.revision,
-          pageIndex: 0,
           updatedAfter,
           advanceNightlyCursorTo: nextCursorTarget,
-        } satisfies SyncPagePayload,
-      },
+        },
+        runtime.companySync,
+      ),
     ],
     retryLimit: 3,
     limiter: SYNC_WORKER_LIMITER,
@@ -632,7 +874,7 @@ export const handleNightlyIncrementalCron = async (deps: SyncRuntimeDeps) => {
       Array.from(affectedPersonIds),
       runtime.mapping,
     );
-    await syncPeopleRecords(people, runtime.mapping, deps.reader, runtime.client);
+    await syncPeopleRecords(people, runtime, deps);
   }
 
   const companyArray = Array.from(affectedCompanyIds);
@@ -645,6 +887,7 @@ export const handleNightlyIncrementalCron = async (deps: SyncRuntimeDeps) => {
         jobId: makeSafeJobId('sync', coRunId, 'p0'),
         payload: {
           mode: 'company',
+          target: runtime.target,
           runId: coRunId,
           mappingRevision: runtime.mapping.revision,
           pageIndex: 0,

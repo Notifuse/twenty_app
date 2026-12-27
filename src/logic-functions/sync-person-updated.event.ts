@@ -36,6 +36,7 @@ export default defineLogicFunction({
   description:
     'Syncs updated People records to Notifuse when mapped fields or emails change',
   timeoutSeconds: 120,
+  retryLimit: 3,
   handler,
   eventTriggerSettings: {
     on: 'recordEvent',

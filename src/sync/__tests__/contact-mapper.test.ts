@@ -21,6 +21,39 @@ describe('normalizeAndValidateEmail', () => {
 });
 
 describe('mapPersonToNotifuseContact', () => {
+  it('sends the amount of a currency field in units, whichever way it is mapped', () => {
+    for (const path of ['annualRevenue', 'annualRevenue.amountMicros']) {
+      const contact = mapPersonToNotifuseContact(
+        { id: 'p1', emails: { primaryEmail: 'a@acme.com' } },
+        { id: 'c1', annualRevenue: { amountMicros: 1_500_000_000_000, currencyCode: 'EUR' } },
+        [],
+        {
+          ...DEFAULT_FIELD_MAPPING,
+          scalarCustom: { custom_number_1: { object: 'company', path } },
+        },
+      );
+      expect(contact?.custom_number_1, path).toBe(1_500_000);
+    }
+  });
+
+  it('sends no amount for an empty currency field, and keeps a real zero', () => {
+    const amountFor = (amountMicros: unknown, path: string) =>
+      mapPersonToNotifuseContact(
+        { id: 'p1', emails: { primaryEmail: 'a@acme.com' } },
+        { id: 'c1', annualRevenue: { amountMicros, currencyCode: 'EUR' } },
+        [],
+        {
+          ...DEFAULT_FIELD_MAPPING,
+          scalarCustom: { custom_number_1: { object: 'company', path } },
+        },
+      )?.custom_number_1;
+    for (const path of ['annualRevenue', 'annualRevenue.amountMicros']) {
+      expect(amountFor(null, path), path).toBeUndefined();
+      expect(amountFor('', path), path).toBeUndefined();
+      expect(amountFor(0, path), path).toBe(0);
+    }
+  });
+
   it('maps native profile fields (including language, timezone, address, consent), custom fields, and opportunities', () => {
     const config: FieldMappingConfig = {
       ...DEFAULT_FIELD_MAPPING,

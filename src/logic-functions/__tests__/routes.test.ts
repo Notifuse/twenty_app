@@ -193,6 +193,15 @@ describe('test-connection route', () => {
 describe('sync-status and sync-all routes', () => {
   it('returns hasApiKey and customFieldLabels without leaking the API key', async () => {
     const kv = createMemoryKv();
+    const issue = {
+      kind: 'contact',
+      id: 'p1',
+      label: 'a@acme.com',
+      code: 'rejected',
+      detail: 'x',
+      at: 1,
+    };
+    await kv.set('sync-issues', [issue]);
     const mockClient = {
       getCustomFieldLabels: vi.fn().mockResolvedValue({
         custom_string_1: 'Plan Tier',
@@ -212,6 +221,8 @@ describe('sync-status and sync-all routes', () => {
       hasApiKey: true,
       syncEnabled: true,
       syncDeleteEnabled: false,
+      companySyncEnabled: false,
+      syncIssues: [issue],
       mappingValid: true,
       customFieldLabels: {
         custom_string_1: 'Plan Tier',
@@ -238,6 +249,7 @@ describe('sync-status and sync-all routes', () => {
     expect(enqueueJobs).toHaveBeenCalledTimes(1);
     const jobId = enqueueJobs.mock.calls[0]?.[0]?.jobs?.[0]?.jobId as string;
     expect(jobId).not.toContain(':');
+    expect(enqueueJobs.mock.calls[0]?.[0]?.jobs?.[0]?.payload).not.toHaveProperty('phase');
 
     const second = (await handleSyncAllRoute(makeRouteEvent({}), {
       env: BASE_ENV,
@@ -248,6 +260,26 @@ describe('sync-status and sync-all routes', () => {
     })) as LogicResponse;
 
     expect(second.status).toBe(409);
+  });
+
+  it('starts sync-all with the companies when they are synced, and drops the old refusals', async () => {
+    const kv = createMemoryKv();
+    await kv.set('sync-issues', [
+      { kind: 'contact', id: 'p1', label: 'a', code: 'rejected', detail: '', at: 1 },
+    ]);
+    const enqueueJobs = vi.fn().mockResolvedValue(undefined);
+    await handleSyncAllRoute(makeRouteEvent({}), {
+      env: { ...BASE_ENV, COMPANY_SYNC_ENABLED: 'true' },
+      kv,
+      enqueueJobs,
+      metadataClient: adminMetadataClient,
+      now: () => 1_700_000_000_000,
+    });
+    expect(enqueueJobs.mock.calls[0]?.[0]?.jobs?.[0]?.payload).toMatchObject({
+      mode: 'full',
+      phase: 'companies',
+    });
+    expect(await kv.get('sync-issues')).toBeNull();
   });
 });
 
@@ -516,6 +548,7 @@ describe('list-membership route and worker', () => {
         emails: { primaryEmail: 'alice@example.com' },
       },
     ]),
+    fetchCompaniesPage: vi.fn().mockResolvedValue({ records: [], endCursor: null, hasNextPage: false }),
     fetchCompaniesByIds: vi.fn().mockResolvedValue(new Map()),
     fetchOpportunitiesForPeople: vi.fn().mockResolvedValue([]),
     fetchPeoplePage: vi.fn(),
@@ -724,6 +757,19 @@ describe('list-membership route and worker', () => {
     });
     expect(enqueueJobs).toHaveBeenCalledTimes(2);
     expect(enqueueJobs.mock.calls[1]?.[0]?.jobs?.[0]?.jobId).not.toContain(':');
+
+    // The rest of the selection does not go to another Notifuse.
+    const nextJob = enqueueJobs.mock.calls[1]![0].jobs[0] as typeof firstJob;
+    const createClient = vi.fn();
+    const stopped = await handleListMembershipWorker(nextJob.payload, {
+      env: { ...BASE_ENV, NOTIFUSE_WORKSPACE_ID: 'other' },
+      querySelectedPeople,
+      reader: makeReader(),
+      enqueueJobs,
+      createClient,
+    });
+    expect(stopped).toEqual({ skipped: 'target_changed' });
+    expect(createClient).not.toHaveBeenCalled();
   });
 });
 

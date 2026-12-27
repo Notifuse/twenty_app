@@ -10,6 +10,7 @@ Official [Notifuse](https://www.notifuse.com) app for [Twenty CRM](https://twent
 ## Features
 
 - Sync People, Companies, and Opportunity aggregates one-way from Twenty to Notifuse (off by default).
+- Sync Companies to Notifuse companies and link each contact to its own, with the job title as its role (off by default, requires Notifuse 46.0).
 - Map Twenty mailing lists to Notifuse lists (`Add only` or `Add and remove`), or create a Notifuse list from Settings.
 - View list memberships, recent emails, and site visits under each Person's Emailing tab, with one-click unsubscribe.
 - Log email events (`sent`, `bounced`, `complained`, `unsubscribed`, `failed`, plus optional `opened` and `clicked`) on the Contact Timeline.
@@ -29,7 +30,7 @@ Local dev setup is in [SETUP.md](SETUP.md).
 
 The app has read-only access to `Person`, `Company`, `Opportunity`, `messageList`, and `messageListMember`, plus read/create on its own timeline activity types. Twenty stores the API key as an encrypted secret and clears it if you change the API URL.
 
-Only the fields you map in Settings, plus the email addresses and variables used by list, transactional, or workflow actions, leave Twenty. They go straight to your configured Notifuse server (`NOTIFUSE_API_URL`) with no AI provider or third-party proxy in between.
+Only the fields you map in Settings, plus the email addresses and variables used by list, transactional, or workflow actions, leave Twenty. If you turn on company sync, each Company's name, domains, address, annual revenue, and employee count are sent too, along with the job title of its People. They go straight to your configured Notifuse server (`NOTIFUSE_API_URL`) with no AI provider or third-party proxy in between.
 
 Data retention follows your Notifuse workspace settings (Notifuse keeps opt-out records for 3 years). Trashing a Person in Twenty leaves the Notifuse contact intact. You can delete contacts in Notifuse directly, or turn on permanent-deletion sync in Settings (requires a matching `external_id`).
 

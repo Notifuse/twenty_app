@@ -46,6 +46,7 @@ import {
   type NotifuseNativeField,
   type NotifuseScalarCustomField,
 } from 'src/sync/mapping-schema';
+import { type StoredSyncIssue } from 'src/sync/sync-issues';
 import {
   DEFAULT_TIMELINE_SYNC_CONFIG,
   hasAnyEnabledTimelineCategory,
@@ -72,6 +73,7 @@ interface ConnectionFormValues {
   NOTIFUSE_CONSOLE_URL: string;
   NOTIFUSE_WORKSPACE_ID: string;
   CONTACT_SYNC_ENABLED: string;
+  COMPANY_SYNC_ENABLED: string;
   SYNC_DELETE_ENABLED: string;
   WORKFLOW_ACTIONS_ENABLED: string;
 }
@@ -81,6 +83,7 @@ const EMPTY_FORM: ConnectionFormValues = {
   NOTIFUSE_CONSOLE_URL: '',
   NOTIFUSE_WORKSPACE_ID: '',
   CONTACT_SYNC_ENABLED: 'false',
+  COMPANY_SYNC_ENABLED: 'false',
   SYNC_DELETE_ENABLED: 'false',
   WORKFLOW_ACTIONS_ENABLED: 'false',
 };
@@ -104,6 +107,7 @@ interface SyncStatusApiResponse {
   timelineSyncError?: string | null;
   timelineSyncConfig?: TimelineSyncConfig | null;
   customFieldLabels?: Record<string, string>;
+  syncIssues?: StoredSyncIssue[];
   syncStatus: {
     inProgress: boolean;
     mode: 'full' | 'incremental' | 'company' | null;
@@ -112,6 +116,8 @@ interface SyncStatusApiResponse {
     finishedAt: number | null;
     syncedCount: number;
     errorCount: number;
+    companySyncedCount?: number;
+    companyErrorCount?: number;
     lastError: string | null;
   };
   listSyncStatus?: {
@@ -239,6 +245,7 @@ const Settings = () => {
   const [syncStatus, setSyncStatus] = useState<SyncStatusApiResponse['syncStatus'] | null>(
     null,
   );
+  const [syncIssues, setSyncIssues] = useState<StoredSyncIssue[]>([]);
   const [listSyncStatus, setListSyncStatus] = useState<
     SyncStatusApiResponse['listSyncStatus'] | null
   >(null);
@@ -332,6 +339,7 @@ const Settings = () => {
       setSavedWorkflowActionsEnabled(next.WORKFLOW_ACTIONS_ENABLED === 'true');
       setHasApiKey(Boolean(statusRes.hasApiKey));
       setSyncStatus(statusRes.syncStatus);
+      setSyncIssues(statusRes.syncIssues ?? []);
       setListSyncStatus(statusRes.listSyncStatus ?? null);
       setTimelineSyncStatus(statusRes.timelineSyncStatus ?? null);
       setTwentyLists(Array.isArray(twentyListsRes?.lists) ? twentyListsRes.lists : []);
@@ -987,6 +995,7 @@ const Settings = () => {
       }
       await setVar('SYNC_DELETE_ENABLED', values.SYNC_DELETE_ENABLED);
       await setVar('FIELD_MAPPING_JSON', finalMappingJson);
+      await setVar('COMPANY_SYNC_ENABLED', values.COMPANY_SYNC_ENABLED);
       await setVar('CONTACT_SYNC_ENABLED', values.CONTACT_SYNC_ENABLED);
       await setVar('WORKFLOW_ACTIONS_ENABLED', values.WORKFLOW_ACTIONS_ENABLED);
       // Write LIST_MAPPING_JSON and TIMELINE_SYNC_JSON last so workers observe committed credentials.
@@ -1033,6 +1042,30 @@ const Settings = () => {
       await enqueueSnackbar({ message: parsed.message, variant: 'error' });
     } finally {
       setSyncingAll(false);
+    }
+  };
+
+  const describeIssue = (issue: StoredSyncIssue): string => {
+    switch (issue.code) {
+      case 'contact_identity_conflict':
+        return t(
+          'Two Notifuse contacts match this Person: one by email, one by external ID.',
+        );
+      case 'company_domain_skipped':
+        return t(
+          'Domain left out: {domain} (refused or already used).',
+          { domain: issue.detail },
+        );
+      case 'companies_unsupported':
+        return t('Companies need Notifuse 46.0 or later.');
+      case 'companies_forbidden':
+        return t('Companies need an API key with Contacts read and write.');
+      case 'companies_failed':
+        return t('Companies not synced: {reason}', { reason: issue.detail });
+      case 'contact_link_skipped':
+        return t('Company left out: {reason}', { reason: issue.detail });
+      case 'rejected':
+        return t('Notifuse refused this record: {reason}', { reason: issue.detail });
     }
   };
 
@@ -1142,16 +1175,12 @@ const Settings = () => {
         </div>
 
         <p style={muted}>
-          {t(
-            'Create a key in Notifuse under Settings › Team & API keys (workspace owners only). Twenty encrypts it at rest and hides it from workspace members.',
-          )}
+          {t('Create a key in Notifuse under Settings › Team & API keys.')}
         </p>
 
         {apiUrlChanged && !newApiKey.trim() && (
           <p style={{ ...muted, color: theme.font.color.danger }}>
-            {t(
-              'You changed the API URL. Enter the API key for the new server before testing or saving.',
-            )}
+            {t('New API URL: enter the API key of that server.')}
           </p>
         )}
 
@@ -1184,9 +1213,20 @@ const Settings = () => {
           <span>{t('Sync every Person with an email to Notifuse')}</span>
         </label>
         <p style={muted}>
-          {t(
-            'Off by default while you set up the field mapping. Syncing creates or updates contacts in Notifuse without touching list subscriptions, and never re-subscribes anyone who opted out. Mapped Twenty lists below keep syncing even when global contact sync is turned off.',
-          )}
+          {t('Does not change list subscriptions.')}
+        </p>
+
+        <label style={{ display: 'inline-flex', alignItems: 'center', gap: theme.spacing[2] }}>
+          <Switch
+            checked={values.COMPANY_SYNC_ENABLED === 'true'}
+            onCheckedChange={(checked) =>
+              setField('COMPANY_SYNC_ENABLED', checked ? 'true' : 'false')
+            }
+          />
+          <span>{t('Sync Companies')}</span>
+        </label>
+        <p style={muted}>
+          {t('Links each contact to its company. Needs contact sync and Notifuse 46.0 or later.')}
         </p>
 
         <label style={{ display: 'inline-flex', alignItems: 'center', gap: theme.spacing[2] }}>
@@ -1199,9 +1239,7 @@ const Settings = () => {
           <span>{t('Delete the Notifuse contact when a Person is permanently deleted')}</span>
         </label>
         <p style={muted}>
-          {t(
-            'Moving a Person to trash in Twenty leaves the Notifuse contact untouched. When turned on, permanently deleting a Person also deletes the Notifuse contact if its external_id matches that Person ID. Notifuse keeps opt-out records for 3 years.',
-          )}
+          {t('A Person in the trash keeps their contact.')}
         </p>
 
         {syncStatus && (
@@ -1235,11 +1273,45 @@ const Settings = () => {
                 })}
               </p>
             )}
+            {Boolean(syncStatus.companySyncedCount || syncStatus.companyErrorCount) && (
+              <p style={muted}>
+                {t('Companies synced: {synced} · Failed: {failed}', {
+                  synced: formatLocalizedNumber(syncStatus.companySyncedCount ?? 0, locale),
+                  failed: formatLocalizedNumber(syncStatus.companyErrorCount ?? 0, locale),
+                })}
+              </p>
+            )}
             {syncStatus.lastError && (
               <p style={{ ...muted, color: theme.font.color.danger }}>
                 {syncStatus.lastError}
               </p>
             )}
+          </div>
+        )}
+
+        {syncIssues.length > 0 && (
+          <div
+            style={{
+              border: `1px solid ${theme.border.color.light}`,
+              borderRadius: theme.border.radius.md,
+              padding: theme.spacing[3],
+              background: theme.background.secondary,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: theme.spacing[2],
+              maxHeight: 280,
+              overflowY: 'auto',
+            }}
+          >
+            <span style={{ fontWeight: theme.font.weight.medium }}>
+              {t('Records to check')}
+            </span>
+            {syncIssues.map((issue) => (
+              <div key={`${issue.kind}:${issue.id}`}>
+                <div style={{ overflowWrap: 'anywhere' }}>{issue.label}</div>
+                <p style={{ ...muted, overflowWrap: 'anywhere' }}>{describeIssue(issue)}</p>
+              </div>
+            ))}
           </div>
         )}
 
@@ -1253,9 +1325,7 @@ const Settings = () => {
           </LightButton>
         </div>
         <p style={muted}>
-          {t(
-            'The nightly sync imports recently changed contacts. A full sync imports all eligible contacts. Both update created_at in Notifuse for imported contacts.',
-          )}
+          {t('Imports all existing records.')}
         </p>
       </Section>
 
@@ -1272,16 +1342,12 @@ const Settings = () => {
         }
       >
         <p style={muted}>
-          {t(
-            'Map Twenty mailing lists to Notifuse lists for one-way sync (Twenty to Notifuse). Works even when global contact sync is off. Unsubscribes, bounces, and complaints in Notifuse are never overwritten, and manual sync never removes existing Notifuse subscribers.',
-          )}
+          {t('One-way, from Twenty to Notifuse. Unsubscribes in Notifuse are kept.')}
         </p>
 
         {twentyLists.length === 0 && (
           <p style={muted}>
-            {t(
-              'No Twenty mailing lists found yet. Create a list under Lists in Twenty, then reload settings.',
-            )}
+            {t('No lists in Twenty yet. Create one, then reload.')}
           </p>
         )}
 
@@ -1464,9 +1530,7 @@ const Settings = () => {
                     {t('Create in Notifuse')}
                   </LightButton>
                   <span style={muted}>
-                    {t(
-                      'Creates a private, single opt-in list in Notifuse. Need double opt-in? Create it in Notifuse first.',
-                    )}
+                    {t('Private, single opt-in. For double opt-in, create the list in Notifuse.')}
                   </span>
                 </div>
               )}
@@ -1548,7 +1612,7 @@ const Settings = () => {
               {rule.syncMode === 'add_and_remove' && (
                 <p style={muted}>
                   {t(
-                    'Removing a Person from this Twenty list removes them from this Notifuse list, including contacts who originally subscribed via a Notifuse form. Unsubscribes in Notifuse are always kept.',
+                    'People removed here also leave the Notifuse list, even if they signed up through a form.',
                   )}
                 </p>
               )}
@@ -1569,9 +1633,7 @@ const Settings = () => {
                       <Tag color="orange">{t('Double opt-in')}</Tag>
                     </span>
                     <span style={muted}>
-                      {t(
-                        'Automatic sync imports contacts directly without sending a confirmation email.',
-                      )}
+                      {t('Sync sends no confirmation email.')}
                     </span>
                   </div>
                   <label
@@ -1590,9 +1652,7 @@ const Settings = () => {
                       }
                     />
                     <span>
-                      {t(
-                        'Skip double opt-in (activates contacts directly, including pending unconfirmed subscribers)',
-                      )}
+                      {t('Skip double opt-in (also activates pending subscribers)')}
                     </span>
                   </label>
                 </div>
@@ -1639,9 +1699,7 @@ const Settings = () => {
         )}
 
         <p style={muted}>
-          {t(
-            'Adding contacts to a Notifuse list emits a list.subscribed event and can trigger Notifuse automations attached to that list.',
-          )}
+          {t("New subscribers can trigger the list's automations.")}
         </p>
 
         {listSyncStatus &&
@@ -1700,9 +1758,7 @@ const Settings = () => {
         }
       >
         <p style={muted}>
-          {t(
-            'Poll Notifuse every 10 minutes to record email events directly inside each matching Person timeline. Only opaque event identifiers are stored on timeline rows; live details are fetched from Notifuse on expand after checking Person access.',
-          )}
+          {t("Adds Notifuse email events to each Person's timeline, every 10 minutes.")}
         </p>
 
         <label
@@ -1755,7 +1811,7 @@ const Settings = () => {
                 {t('Deliverability alerts (bounce, spam complaint, unsubscribe, failure)')}
               </span>
               <span style={muted}>
-                {t('Recommended. Surfaces delivery problems and opt-outs on matching contacts.')}
+                {t('Recommended.')}
               </span>
             </span>
           </label>
@@ -1782,7 +1838,7 @@ const Settings = () => {
                 {t('Transactional and automation sends')}
               </span>
               <span style={muted}>
-                {t('Records one-to-one transactional and automation emails. Also refreshes right after sending from Twenty.')}
+                {t('One-to-one emails, also those sent from Twenty.')}
               </span>
             </span>
           </label>
@@ -1809,7 +1865,7 @@ const Settings = () => {
                 {t('Broadcast campaigns')}
               </span>
               <span style={muted}>
-                {t('Off by default. Can add many timeline entries on workspaces that send frequent newsletters.')}
+                {t('Adds many entries if you send often.')}
               </span>
             </span>
           </label>
@@ -1836,16 +1892,14 @@ const Settings = () => {
                 {t('Opens and clicks')}
               </span>
               <span style={muted}>
-                {t('Off by default. Records email opens and link clicks across transactional, automation, and broadcast emails.')}
+                {t('For all types of email.')}
               </span>
             </span>
           </label>
         </div>
 
         <p style={muted}>
-          {t(
-            'When enabled for the first time (or re-enabled after a pause), alerts and transactional sends look back 1 hour while broadcasts and opens/clicks start from now without backfilling history.',
-          )}
+          {t('Events older than one hour are not imported.')}
         </p>
 
         <div style={{ display: 'flex', gap: theme.spacing[2], flexWrap: 'wrap', alignItems: 'center' }}>
@@ -1952,26 +2006,20 @@ const Settings = () => {
           </span>
         </label>
         <p style={muted}>
-          {t(
-            'Off by default. Enables three native Twenty Workflow actions: Send Notifuse transactional email, Track Notifuse custom event, and Subscribe contact to Notifuse list.',
-          )}
+          {t('Adds three actions: send an email, track an event, subscribe to a list.')}
         </p>
         <p style={{ ...muted, color: theme.font.color.secondary }}>
-          {t(
-            'Security note: automated Workflows run unattended with the workspace Notifuse API key. Any workspace member who can edit Workflows will be able to invoke these actions for any email address bound in a workflow.',
-          )}
+          {t('Anyone who can edit Workflows can use them on any email address.')}
         </p>
         <p style={muted}>
-          {t(
-            'Copy notification and list IDs from the Notifuse overview page in the sidebar.',
-          )}
+          {t('Copy the IDs from the Notifuse page in the sidebar.')}
         </p>
       </Section>
 
       <Section title={t('Native Notifuse fields')}>
         <p style={muted}>
           {t(
-            'Map Twenty Person or Company fields (standard or custom) to native Notifuse contact fields. Empty values in Twenty are skipped so existing Notifuse data stays intact. Language takes an ISO 639-1 code (en, fr, de). Tracking consent fields turn true/false into granted/denied.',
+            'Empty Twenty fields are skipped. Language: ISO code (en, fr). Consent: true or false.',
           )}
         </p>
         <div
@@ -2071,9 +2119,7 @@ const Settings = () => {
         </Field.Root>
 
         <p style={muted}>
-          {t(
-            'Twenty owns this custom_json slot and overwrites it on every sync (or writes {} when empty). Do not use this slot for another integration.',
-          )}
+          {t('Overwritten on every sync. Do not use this slot for anything else.')}
         </p>
 
         {mapping.jsonSlot !== null && (
@@ -2298,9 +2344,7 @@ const Settings = () => {
                   </div>
 
                   <p style={muted}>
-                    {t(
-                      'Adds up opportunity amounts without converting currencies.',
-                    )}
+                    {t('Adds up opportunity amounts without converting currencies.')}
                   </p>
 
                   <div>

@@ -389,3 +389,11 @@ export const buildConsoleTransactionalUrl = (
   notificationId: string,
 ): string =>
   `${consoleUrl}/console/workspace/${encodeURIComponent(workspaceId)}/transactional-notifications?notification=${encodeURIComponent(notificationId)}`;
+
+/** Names a Notifuse workspace, for the jobs that must not go on in another one. */
+export const describeTarget = (config: { apiUrl: string; workspaceId: string }): string =>
+  `${config.apiUrl} ${config.workspaceId}`;
+
+/** Company sync follows contact sync: links would be out of date without it. */
+export const isCompanySyncActive = (env: Record<string, string | undefined>): boolean =>
+  readBooleanVar(env.COMPANY_SYNC_ENABLED) && readBooleanVar(env.CONTACT_SYNC_ENABLED);

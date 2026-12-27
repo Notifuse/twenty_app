@@ -13,24 +13,22 @@ import {
 import { LIST_MEMBERSHIP_WORKER_UNIVERSAL_IDENTIFIER } from 'src/constants/universal-identifiers';
 import { NotifuseApiError, NotifuseClient } from 'src/notifuse/client';
 import {
+  describeTarget,
+  isCompanySyncActive,
   readNotifuseConfig,
   type NotifuseRuntimeConfig,
 } from 'src/notifuse/config';
-import {
-  mapPersonToNotifuseContact,
-  normalizeAndValidateEmail,
-  type TwentyOpportunityRecord,
-  type TwentyRecordMap,
-} from 'src/sync/contact-mapper';
+import { runWithConcurrency } from 'src/sync/concurrency';
+import { normalizeAndValidateEmail } from 'src/sync/contact-mapper';
 import {
   type EnqueueJobsFn,
 } from 'src/sync/handlers';
 import {
-  getMappedFieldsByObject,
   parseFieldMappingJson,
   type FieldMappingConfig,
 } from 'src/sync/mapping-schema';
-import { makeSafeJobId } from 'src/sync/sync-lock';
+import { buildPersonContacts, importPersonContacts } from 'src/sync/people-import';
+import { makeSafeJobId, type KvStoreLike } from 'src/sync/sync-lock';
 import {
   DefaultTwentySyncReader,
   type TwentySyncReader,
@@ -55,6 +53,8 @@ export interface ListMembershipWorkerPayload {
   runId: string;
   pageIndex: number;
   after?: string | null;
+  /** The Notifuse workspace the run was started for: it stops if the settings change. */
+  target?: string;
 }
 
 export interface SelectedPeoplePage {
@@ -77,6 +77,8 @@ export interface ListMembershipDeps {
   querySelectedPeople: DelegatedPeopleQueryFn;
   reader: TwentySyncReader;
   enqueueJobs: EnqueueJobsFn;
+  /** Where the reasons of refused contacts are kept for the settings screen. */
+  kv?: KvStoreLike;
   metadataClient?: PersonUpdateMetadataClientLike;
   createClient?: (config: NotifuseRuntimeConfig) => NotifuseClient;
   now?: () => number;
@@ -137,35 +139,12 @@ export const createDelegatedPeopleQuery = (
 export const createDelegatedReader = (): TwentySyncReader =>
   new DefaultTwentySyncReader(new RestApiClient(), new CoreApiClient());
 
-const runWithConcurrency = async <T, R>(
-  items: T[],
-  concurrency: number,
-  fn: (item: T) => Promise<R>,
-): Promise<R[]> => {
-  const results: R[] = new Array(items.length);
-  let cursor = 0;
-
-  const workers = Array.from(
-    { length: Math.min(concurrency, items.length) },
-    async () => {
-      while (cursor < items.length) {
-        const index = cursor;
-        cursor += 1;
-        results[index] = await fn(items[index] as T);
-      }
-    },
-  );
-
-  await Promise.all(workers);
-  return results;
-};
-
 const hydrateAndImportForList = async (
   selectedPeople: Array<{ id: string; email: string | null }>,
   listId: string,
   mapping: FieldMappingConfig,
-  reader: TwentySyncReader,
   client: NotifuseClient,
+  deps: ListMembershipDeps,
 ): Promise<{
   importedCount: number;
   failedCount: number;
@@ -183,52 +162,13 @@ const hydrateAndImportForList = async (
     };
   }
 
-  const ids = validPeople.map((p) => p.id);
-  const fullPeople = await reader.fetchPeopleByIds(ids, mapping);
-  const { usesCompany, usesOpportunities } = getMappedFieldsByObject(mapping);
+  const fullPeople = await deps.reader.fetchPeopleByIds(
+    validPeople.map((p) => p.id),
+    mapping,
+  );
+  const { entries } = await buildPersonContacts(fullPeople, mapping, deps.reader);
 
-  const companyIds = fullPeople
-    .map((p) => (typeof p.companyId === 'string' ? p.companyId : ''))
-    .filter(Boolean);
-  const companies = usesCompany
-    ? await reader.fetchCompaniesByIds(companyIds, mapping)
-    : new Map<string, TwentyRecordMap>();
-  const opportunities = usesOpportunities
-    ? await reader.fetchOpportunitiesForPeople(ids, companyIds)
-    : [];
-
-  const oppByPerson = new Map<string, TwentyOpportunityRecord[]>();
-  const oppByCompany = new Map<string, TwentyOpportunityRecord[]>();
-  for (const opp of opportunities) {
-    if (opp.pointOfContactId) {
-      const list = oppByPerson.get(opp.pointOfContactId) ?? [];
-      list.push(opp);
-      oppByPerson.set(opp.pointOfContactId, list);
-    }
-    if (opp.companyId) {
-      const list = oppByCompany.get(opp.companyId) ?? [];
-      list.push(opp);
-      oppByCompany.set(opp.companyId, list);
-    }
-  }
-
-  const contacts = fullPeople
-    .map((person) => {
-      const cid = typeof person.companyId === 'string' ? person.companyId : '';
-      const pid = typeof person.id === 'string' ? person.id : '';
-      return mapPersonToNotifuseContact(
-        person,
-        cid ? companies.get(cid) : undefined,
-        [
-          ...(pid ? (oppByPerson.get(pid) ?? []) : []),
-          ...(cid ? (oppByCompany.get(cid) ?? []) : []),
-        ],
-        mapping,
-      );
-    })
-    .filter((item): item is NonNullable<typeof item> => item !== null);
-
-  if (contacts.length === 0) {
+  if (entries.length === 0) {
     return {
       importedCount: 0,
       failedCount: 0,
@@ -237,7 +177,15 @@ const hydrateAndImportForList = async (
     };
   }
 
-  const summary = await client.importContacts(contacts, [listId]);
+  const summary = await importPersonContacts(entries, {
+    client,
+    reader: deps.reader,
+    mapping,
+    companySync: isCompanySyncActive(deps.env),
+    listIds: [listId],
+    kv: deps.kv,
+    now: deps.now?.(),
+  });
   const succeededEmails = summary.operations
     .filter((op) => op.action === 'create' || op.action === 'update')
     .map((op) => op.email);
@@ -417,8 +365,8 @@ export const handleListMembershipRoute = async (
         page.people,
         listId,
         mappingRes.config,
-        deps.reader,
         client,
+        deps,
       );
       return {
         queued: false,
@@ -454,6 +402,7 @@ export const handleListMembershipRoute = async (
           runId,
           pageIndex: 0,
           after: null,
+          target: describeTarget(configResult.config),
         } satisfies ListMembershipWorkerPayload,
       },
     ],
@@ -477,6 +426,12 @@ export const handleListMembershipWorker = async (
   const configResult = readNotifuseConfig(deps.env);
   if (!configResult.configured) {
     return { skipped: 'not_configured' };
+  }
+  if (
+    payload.target !== undefined &&
+    payload.target !== describeTarget(configResult.config)
+  ) {
+    return { skipped: 'target_changed' };
   }
 
   const client = deps.createClient
@@ -515,8 +470,8 @@ export const handleListMembershipWorker = async (
         page.people,
         payload.listId,
         mappingRes.config,
-        deps.reader,
         client,
+        deps,
       );
     } else {
       outcome = await removeBatchFromList(page.people, payload.listId, client);
