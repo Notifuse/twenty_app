@@ -7,6 +7,8 @@ import {
 } from 'src/constants/universal-identifiers';
 import {
   deriveMessageOrigin,
+  isContactLeftOut,
+  messageSentAt,
   NotifuseApiError,
   NotifuseClient,
 } from 'src/notifuse/client';
@@ -97,21 +99,21 @@ export const TIMELINE_STREAM_SPECS: Record<
     eventKind: 'sent',
     createdAfterDays: 30,
     initialLookbackMs: HOUR_MS,
-    buildFilter: () => ({ origin: 'transactional' }),
+    buildFilter: () => ({ origin: 'transactional', isSent: true }),
   },
   automation: {
     name: 'automation',
     eventKind: 'sent',
     createdAfterDays: 30,
     initialLookbackMs: HOUR_MS,
-    buildFilter: () => ({ origin: 'automation' }),
+    buildFilter: () => ({ origin: 'automation', isSent: true }),
   },
   broadcast: {
     name: 'broadcast',
     eventKind: 'sent',
     createdAfterDays: 30,
     initialLookbackMs: 0,
-    buildFilter: () => ({ origin: 'broadcast' }),
+    buildFilter: () => ({ origin: 'broadcast', isSent: true }),
   },
   opened: {
     name: 'opened',
@@ -205,7 +207,7 @@ export const extractEventTimestamp = (
   let raw: string | null | undefined;
   switch (eventKind) {
     case 'sent':
-      raw = message.sent_at || message.created_at;
+      raw = messageSentAt(message);
       break;
     case 'bounced':
       raw = message.bounced_at;
@@ -724,7 +726,8 @@ export const handleSyncTimelineWorker = async (
             pageSkipped += 1;
             continue;
           }
-          if (spec.eventKind === 'sent' && msg.failed_at) {
+          // Without the contact, what happened to the email happened to its copies.
+          if (isContactLeftOut(msg) || (spec.eventKind === 'sent' && msg.failed_at)) {
             pageSkipped += 1;
             continue;
           }

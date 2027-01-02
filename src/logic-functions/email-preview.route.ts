@@ -12,6 +12,7 @@ import { EMAIL_PREVIEW_ROUTE_UNIVERSAL_IDENTIFIER } from 'src/constants/universa
 import {
   deriveMessageOrigin,
   deriveMessageStatus,
+  messageSentAt,
   NotifuseApiError,
   NotifuseClient,
 } from 'src/notifuse/client';
@@ -33,6 +34,7 @@ import {
   extractBroadcastVariations,
   extractMessageLanguage,
   isMessageErasedForPreview,
+  isMessageNeverRendered,
   listAvailableTemplateLanguages,
   resolveDefaultBroadcastTemplateId,
   resolveEmailTemplate,
@@ -63,6 +65,7 @@ const SAFE_MESSAGE_ID_REGEX = /^[\x21-\x7e]{1,128}$/;
 export type EmailPreviewState =
   | 'ready'
   | 'erased'
+  | 'not_sent'
   | 'purged'
   | 'permission_denied'
   | 'template_missing'
@@ -285,7 +288,7 @@ const buildMetadataFromMessage = (
     origin: deriveMessageOrigin(msg),
     currentStatus: status,
     recipientEmail: isRedacted ? null : msg.contact_email?.trim() || null,
-    sentAt: msg.sent_at || msg.created_at || null,
+    sentAt: messageSentAt(msg),
     deliveredAt: msg.delivered_at ?? null,
     openedAt: msg.opened_at ?? null,
     clickedAt: msg.clicked_at ?? null,
@@ -764,7 +767,7 @@ export const handleEmailPreviewRoute = async (
         messageId: msg.id,
         origin: deriveMessageOrigin(msg),
         currentStatus: deriveMessageStatus(msg),
-        sentAt: msg.sent_at || msg.created_at || null,
+        sentAt: messageSentAt(msg),
       });
     }
 
@@ -792,6 +795,13 @@ export const handleEmailPreviewRoute = async (
       return emptyPreviewResponse({
         ...metadata,
         previewState: 'erased',
+      });
+    }
+
+    if (isMessageNeverRendered(msg)) {
+      return emptyPreviewResponse({
+        ...metadata,
+        previewState: 'not_sent',
       });
     }
 

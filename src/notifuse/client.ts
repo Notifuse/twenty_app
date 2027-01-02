@@ -10,6 +10,7 @@ import {
   type NotifuseBroadcast,
   type NotifuseBroadcastStats,
   type NotifuseBroadcastStatus,
+  type NotifuseBroadcastStatusV47,
   type NotifuseCompaniesSupport,
   type NotifuseCompany,
   type NotifuseCompanyInput,
@@ -34,6 +35,7 @@ import {
   type NotifuseSendTransactionalResult,
   type NotifuseTemplate,
   type NotifuseTransactionalNotification,
+  type NotifuseUnsentStatus,
 } from 'src/notifuse/types';
 import { generateNotifuseListId } from 'src/sync/list-mapping-schema';
 
@@ -46,6 +48,21 @@ const MAX_RETRIES = 2;
 const MAX_RETRY_WAIT_MS = 5_000;
 const COMPANY_IMPORT_CHUNK_SIZE = 200;
 const COMPANY_UNLINK_CHUNK_SIZE = 500;
+
+const STARTED_BROADCAST_STATUSES: readonly NotifuseBroadcastStatusV47[] = [
+  'sending',
+  'paused',
+  'completed',
+];
+
+const STARTED_BROADCAST_STATUSES_BEFORE_47: readonly NotifuseBroadcastStatus[] = [
+  'processed',
+  'processing',
+  'paused',
+  'testing',
+  'test_completed',
+  'winner_selected',
+];
 
 /** Notifuse 46.0 handles each row on its own: sending refused rows again changes nothing. */
 const isRefusedRowByRow = (
@@ -149,9 +166,37 @@ const parseRetryAfterMs = (header: string | null): number | undefined => {
 const isRetryableHttpStatus = (status: number): boolean =>
   status === 429 || status === 502 || status === 503 || status === 504;
 
+const UNSENT_STATUSES: ReadonlySet<string | undefined> = new Set<NotifuseUnsentStatus>([
+  'pending',
+  'expired',
+  'skipped',
+  'cancelled',
+]);
+
+const isUnsentStatus = (status: string | undefined): status is NotifuseUnsentStatus =>
+  UNSENT_STATUSES.has(status);
+
+/** True when the email went to its copies only, without the contact it was written for. */
+export const isContactLeftOut = (message: NotifuseRawMessageHistory): boolean => {
+  const contact = message.contact_email?.trim().toLowerCase();
+  return (
+    !!contact &&
+    (message.channel_options?.removed_recipients ?? []).some(
+      ({ address }) => address?.trim().toLowerCase() === contact,
+    )
+  );
+};
+
+/** When the email left for the contact, or null when Notifuse 47 says it did not. */
+export const messageSentAt = (message: NotifuseRawMessageHistory): string | null =>
+  isContactLeftOut(message)
+    ? null
+    : message.sent_at || (message.status ? null : message.created_at) || null;
+
 export const deriveMessageStatus = (
   message: NotifuseRawMessageHistory,
 ): NotifuseMessageDisplayStatus => {
+  if (isContactLeftOut(message)) return 'skipped';
   if (message.complained_at) return 'complained';
   if (message.bounced_at) return 'bounced';
   if (message.failed_at) return 'failed';
@@ -159,7 +204,26 @@ export const deriveMessageStatus = (
   if (message.clicked_at) return 'clicked';
   if (message.opened_at) return 'opened';
   if (message.delivered_at) return 'delivered';
+  if (isUnsentStatus(message.status)) return message.status;
   return 'sent';
+};
+
+/** The status to show for a broadcast, in the terms of the versions before Notifuse 47. */
+export const deriveBroadcastStatus = (
+  broadcast: Pick<NotifuseBroadcast, 'status' | 'ab_phase'>,
+): NotifuseBroadcastStatus => {
+  if (broadcast.status === 'completed') return 'processed';
+  if (broadcast.status !== 'sending') return broadcast.status;
+  switch (broadcast.ab_phase) {
+    case 'testing':
+      return 'testing';
+    case 'waiting_winner':
+      return 'test_completed';
+    case 'sending_winner':
+      return 'winner_selected';
+    default:
+      return 'processing';
+  }
 };
 
 export const deriveMessageOrigin = (
@@ -1163,6 +1227,7 @@ export class NotifuseClient {
     const res = await this.request<{
       message_id?: string;
       success?: boolean;
+      status?: string;
     }>('POST', '/api/transactional.send', {
       body: {
         workspace_id: this.config.workspaceId,
@@ -1183,6 +1248,8 @@ export class NotifuseClient {
     return {
       messageId: res.message_id ?? '',
       success: res.success ?? true,
+      queued: res.status === 'pending',
+      skipped: res.status === 'skipped',
     };
   }
 
@@ -1222,7 +1289,7 @@ export class NotifuseClient {
 
   async listBroadcasts(
     limit = 10,
-    statuses?: NotifuseBroadcastStatus[],
+    statuses?: ReadonlyArray<NotifuseBroadcastStatus | NotifuseBroadcastStatusV47>,
   ): Promise<{ broadcasts: NotifuseBroadcast[]; totalCount: number }> {
     const res = await this.request<{
       broadcasts?: NotifuseBroadcast[] | null;
@@ -1242,6 +1309,27 @@ export class NotifuseClient {
       totalCount:
         typeof res.total_count === 'number' ? res.total_count : broadcasts.length,
     };
+  }
+
+  /**
+   * The broadcasts that started. Notifuse refuses a status it does not know, so the statuses
+   * of the versions before 47 are asked for when those of 47 are refused.
+   */
+  async listStartedBroadcasts(
+    limit = 10,
+  ): Promise<{ broadcasts: NotifuseBroadcast[]; totalCount: number }> {
+    try {
+      return await this.listBroadcasts(limit, STARTED_BROADCAST_STATUSES);
+    } catch (err) {
+      if (
+        err instanceof NotifuseApiError &&
+        err.status === 400 &&
+        /invalid status/i.test(err.message)
+      ) {
+        return this.listBroadcasts(limit, STARTED_BROADCAST_STATUSES_BEFORE_47);
+      }
+      throw err;
+    }
   }
 
   async getBroadcast(broadcastId: string): Promise<NotifuseBroadcast | null> {

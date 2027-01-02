@@ -103,6 +103,8 @@ export const sendTransactionalForAuthorizedPerson = async (
   return {
     messageId: result.messageId,
     success: result.success,
+    queued: result.queued,
+    skipped: result.skipped,
     recipientEmail: person.email,
   };
 };
