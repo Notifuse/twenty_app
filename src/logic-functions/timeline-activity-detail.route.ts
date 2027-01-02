@@ -9,7 +9,11 @@ import {
   type PersonCoreClientLike,
 } from 'src/auth/authorize';
 import { TIMELINE_ACTIVITY_DETAIL_ROUTE_UNIVERSAL_IDENTIFIER } from 'src/constants/universal-identifiers';
-import { deriveMessageStatus, NotifuseClient } from 'src/notifuse/client';
+import {
+  deriveMessageStatus,
+  messageSentAt,
+  NotifuseClient,
+} from 'src/notifuse/client';
 import {
   buildConsoleContactUrl,
   buildConsoleWorkspaceUrl,
@@ -288,7 +292,7 @@ export const handleTimelineActivityDetailRoute = async (
         listId: msg.list_id?.trim() || null,
         currentStatus: deriveMessageStatus(msg),
         statusInfo: showStatusInfo ? msg.status_info?.trim() || null : null,
-        sentAt: msg.sent_at || msg.created_at || null,
+        sentAt: messageSentAt(msg),
         deliveredAt: msg.delivered_at ?? null,
         openedAt: msg.opened_at ?? null,
         clickedAt: msg.clicked_at ?? null,

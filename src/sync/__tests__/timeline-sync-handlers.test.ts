@@ -381,6 +381,94 @@ describe('timeline-sync-handlers', () => {
     expect(created).toHaveLength(beforeCount);
   });
 
+  it('logs an email of Notifuse 47 as sent once, when a provider took it', async () => {
+    const MINUTE = 60_000;
+    const at = (minutes: number) => new Date(NOW_MS + minutes * MINUTE).toISOString();
+    const created: TimelineActivityCreateInput[] = [];
+    let nowMs = NOW_MS;
+    const message = (
+      id: string,
+      overrides: Partial<NotifuseRawMessageHistory>,
+    ): NotifuseRawMessageHistory => ({
+      id,
+      contact_email: 'alice@example.com',
+      transactional_notification_id: 'tx-1',
+      created_at: at(-10),
+      updated_at: at(-10),
+      ...overrides,
+    });
+    let stored = [
+      message('msg-waiting', { status: 'pending' }),
+      message('msg-expired', { status: 'expired' }),
+      message('msg-skipped', { status: 'skipped' }),
+      message('msg-cancelled', { status: 'cancelled' }),
+      message('msg-copies-only', {
+        status: 'sent',
+        sent_at: at(-1),
+        channel_options: { removed_recipients: [{ address: 'Alice@example.com' }] },
+      }),
+    ];
+    // Filters as Notifuse does, so an email the sync would never read again is missed here too.
+    const listMessagesPage = vi.fn(async (q: NotifuseMessagesListQuery) => ({
+      messages: stored.filter(
+        (m) =>
+          (q.origin === 'transactional' || (!!q.isOpened && !!m.opened_at)) &&
+          (!q.isSent || !!m.sent_at) &&
+          (!q.updatedAfter || m.updated_at! >= new Date(q.updatedAfter).toISOString()) &&
+          (!q.updatedBefore || m.updated_at! <= new Date(q.updatedBefore).toISOString()) &&
+          (!q.createdAfter || m.created_at! >= new Date(q.createdAfter).toISOString()),
+      ),
+      nextCursor: null,
+      hasMore: false,
+      serverDate: new Date(nowMs).toISOString(),
+    }));
+    const deps: SyncRuntimeDeps = {
+      env: makeEnv({ deliverabilityAlerts: false, opensAndClicks: true }),
+      reader: makeReader({
+        peopleByEmail: { 'alice@example.com': ['person-alice'] },
+        createdSink: created,
+      }),
+      kv: makeMemoryKv(),
+      enqueueJobs: vi.fn(),
+      createNotifuseClient: () => ({ listMessagesPage }) as unknown as NotifuseClient,
+      now: () => nowMs,
+    };
+    const runAt = async (minutes: number) => {
+      nowMs = NOW_MS + minutes * MINUTE;
+      await handleSyncTimelineWorker(
+        {
+          runId: `run-${minutes}`,
+          trigger: 'cron',
+          expectedRevision: 2,
+          expectedEndpointKeyHash: computeEndpointKeyHash(BASE_API_URL, BASE_WS),
+        },
+        deps,
+      );
+    };
+
+    await runAt(0);
+    expect(listMessagesPage).toHaveBeenCalledWith(
+      expect.objectContaining({ origin: 'transactional', isSent: true }),
+    );
+    expect(created).toEqual([]);
+
+    stored = stored.map((m) =>
+      m.id === 'msg-waiting'
+        ? { ...m, status: 'sent' as const, sent_at: at(15), updated_at: at(15) }
+        : m.id === 'msg-copies-only'
+          ? { ...m, opened_at: at(15), updated_at: at(15) }
+          : m,
+    );
+    await runAt(20);
+    await runAt(23);
+    expect(created).toMatchObject([
+      {
+        happensAt: at(15),
+        properties: { messageId: 'msg-waiting', eventKind: 'sent' },
+      },
+    ]);
+  });
+
   it('persists pendingDrain across MAX_PAGES_PER_JOB continuations without re-scanning head', async () => {
     const kv = makeMemoryKv();
     const created: TimelineActivityCreateInput[] = [];
@@ -765,6 +853,47 @@ describe('timeline-activity-detail.route', () => {
           }
         : null,
     })),
+  });
+
+  it('shows why an email of Notifuse 47 failed before its content was written', async () => {
+    const res = (await handleTimelineActivityDetailRoute(
+      { userWorkspaceId: 'uw-1', queryStringParameters: { id: ACTIVITY_ID } } as never,
+      {
+        env: makeEnv(),
+        fetchTimelineActivityById: async () =>
+          makeActivity({
+            timelineActivityTypeSnapshot: {
+              universalIdentifier: TIMELINE_ACTIVITY_TYPE_EMAIL_FAILED_UNIVERSAL_IDENTIFIER,
+            },
+            properties: {
+              endpointKeyHash: ENDPOINT_HASH,
+              messageId: 'msg-1',
+              eventKind: 'failed',
+              origin: 'transactional',
+            },
+          }),
+        coreClient: makeCoreClient(true),
+        createClient: () =>
+          ({
+            getMessageById: vi.fn(async () => ({
+              id: 'msg-1',
+              contact_email: 'sophie@example.com',
+              status: 'failed',
+              status_info: 'template error',
+              message_data: {},
+              created_at: '2026-12-05T14:39:00.000Z',
+              failed_at: '2026-12-05T14:40:00.000Z',
+            })),
+          }) as unknown as NotifuseClient,
+      } as never,
+    )) as unknown as Record<string, unknown>;
+
+    expect(res).toMatchObject({
+      detailsState: 'live',
+      currentStatus: 'failed',
+      statusInfo: 'template error',
+      sentAt: null,
+    });
   });
 
   it('rejects IDOR against non-Notifuse timeline activities and enforces delegated Person RBAC', async () => {

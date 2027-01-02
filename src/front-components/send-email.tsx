@@ -38,6 +38,8 @@ interface TransactionalListResponse {
 interface SendEmailResponse {
   messageId: string;
   success: boolean;
+  queued: boolean;
+  skipped: boolean;
   recipientEmail: string;
 }
 
@@ -58,6 +60,7 @@ const SendEmail = () => {
   const [requestId, setRequestId] = useState<string>(() => generateRequestId());
   const [sending, setSending] = useState(false);
   const [sentMessageId, setSentMessageId] = useState<string | null>(null);
+  const [queued, setQueued] = useState(false);
   const [ambiguousWarning, setAmbiguousWarning] = useState(false);
 
   const load = useCallback(async () => {
@@ -168,12 +171,29 @@ const SendEmail = () => {
           data: parsedPayload.value,
         },
       );
+      if (res?.skipped) {
+        // This request had already been taken: sending again needs a new one.
+        setRequestId(generateRequestId());
+        await enqueueSnackbar({
+          message: t(
+            "Notifuse did not send this email to {email}. Check this person's Emailing tab.",
+            { email: res.recipientEmail },
+          ),
+          variant: 'error',
+        });
+        return;
+      }
+      const isQueued = res?.queued === true;
       setSentMessageId(res?.messageId ?? 'sent');
+      setQueued(isQueued);
+      const names = {
+        name: selectedNotification?.name ?? notificationId,
+        email: res?.recipientEmail ?? recipient.email,
+      };
       await enqueueSnackbar({
-        message: t('Email "{name}" sent to {email}.', {
-          name: selectedNotification?.name ?? notificationId,
-          email: res?.recipientEmail ?? recipient.email,
-        }),
+        message: isQueued
+          ? t('Email "{name}" queued for {email}.', names)
+          : t('Email "{name}" sent to {email}.', names),
         variant: 'success',
       });
     } catch (err) {
@@ -372,7 +392,11 @@ const SendEmail = () => {
           }
           loading={sending}
         >
-          {sentMessageId ? t('Email sent') : t('Send email')}
+          {!sentMessageId
+            ? t('Send email')
+            : queued
+              ? t('Email queued')
+              : t('Email sent')}
         </MainButton>
         {sentMessageId && (
           <LightButton onClick={handleSendAnother}>

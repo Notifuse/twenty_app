@@ -250,7 +250,7 @@ describe('template-metadata-cache', () => {
           is_double_optin: false,
         },
       ]),
-      listBroadcasts: vi.fn().mockResolvedValue({ broadcasts: [] }),
+      listStartedBroadcasts: vi.fn().mockResolvedValue({ broadcasts: [] }),
       listTransactional: vi.fn().mockResolvedValue([
         {
           id: 'welcome_notif',

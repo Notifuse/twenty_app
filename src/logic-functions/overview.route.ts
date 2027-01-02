@@ -6,7 +6,11 @@ import {
   toErrorResponse,
 } from 'src/auth/authorize';
 import { OVERVIEW_ROUTE_UNIVERSAL_IDENTIFIER } from 'src/constants/universal-identifiers';
-import { NotifuseApiError, NotifuseClient } from 'src/notifuse/client';
+import {
+  deriveBroadcastStatus,
+  NotifuseApiError,
+  NotifuseClient,
+} from 'src/notifuse/client';
 import {
   buildConsoleWorkspaceUrl,
   readBooleanVar,
@@ -14,7 +18,6 @@ import {
   type NotifuseRuntimeConfig,
 } from 'src/notifuse/config';
 import { resolveDefaultBroadcastTemplateId } from 'src/notifuse/template-preview';
-import { type NotifuseBroadcastStatus } from 'src/notifuse/types';
 import {
   getEnabledListRulesForWorkspace,
   parseListMappingJson,
@@ -38,15 +41,6 @@ import {
   readTimelineSyncStatus,
 } from 'src/sync/timeline-sync-lock';
 import { resolvePreviewFrontComponentId } from 'src/sync/twenty-reader';
-
-export const SENT_BROADCAST_STATUSES: NotifuseBroadcastStatus[] = [
-  'processed',
-  'processing',
-  'paused',
-  'testing',
-  'test_completed',
-  'winner_selected',
-];
 
 export interface OverviewRouteDeps {
   env: Record<string, string | undefined>;
@@ -101,7 +95,7 @@ export const handleOverviewRoute = async (
         if (err instanceof NotifuseApiError && err.status === 403) return null;
         throw err;
       }),
-      client.listBroadcasts(10, SENT_BROADCAST_STATUSES).catch((err) => {
+      client.listStartedBroadcasts(10).catch((err) => {
         if (err instanceof NotifuseApiError && (err.status === 403 || err.status === 404)) {
           return null;
         }
@@ -155,9 +149,15 @@ export const handleOverviewRoute = async (
       return {
         id: bc.id,
         name: bc.name,
-        status: bc.status,
-        sentAt: bc.started_at ?? bc.completed_at ?? bc.created_at,
-        sentCount: stats ? stats.total_sent : bc.enqueued_count,
+        status: deriveBroadcastStatus(bc),
+        // A scheduled broadcast can be paused before it starts.
+        sentAt:
+          bc.started_at ??
+          bc.completed_at ??
+          (bc.status === 'paused' ? null : bc.created_at),
+        sentCount: stats
+          ? stats.total_sent
+          : (bc.audience_total ?? bc.enqueued_count ?? 0),
         openRate: stats
           ? computeTrackedRate(stats.total_opened, stats.total_opens_tracked)
           : null,

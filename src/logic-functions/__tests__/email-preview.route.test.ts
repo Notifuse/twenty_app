@@ -166,6 +166,43 @@ describe('handleEmailPreviewRoute', () => {
     expect(compileArg.subject_preview_override).toBe('Aperçu FR');
   });
 
+  it.each(['pending', 'expired', 'skipped', 'cancelled'])(
+    'says that a %s email of Notifuse 47 has not been sent, unless its contact was erased',
+    async (status) => {
+      const preview = async (contactEmail: string) =>
+        (await handleEmailPreviewRoute(
+          { userWorkspaceId: 'uw-1', body: { timelineActivityId: ACTIVITY_ID } } as never,
+          {
+            env: makeEnv(),
+            fetchTimelineActivityById: async () => makeActivity(),
+            coreClient: makeCoreClient('claire@example.com', true),
+            createClient: () =>
+              makeMockClient({
+                getMessageById: vi.fn(async () => ({
+                  id: 'msg-123',
+                  contact_email: contactEmail,
+                  channel: 'email',
+                  template_id: 'welcome_tpl',
+                  status,
+                  message_data: {},
+                  created_at: '2026-12-05T15:00:00.000Z',
+                })),
+              }),
+          },
+        )) as EmailPreviewResponse;
+
+      expect(await preview('claire@example.com')).toMatchObject({
+        previewState: 'not_sent',
+        currentStatus: status,
+        sentAt: null,
+      });
+      expect(await preview('DELETED_EMAIL')).toMatchObject({
+        previewState: 'erased',
+        sentAt: null,
+      });
+    },
+  );
+
   it('blocks Timeline-mode IDOR when timelineActivity.properties.messageId was tampered to point to another contact', async () => {
     const res = await handleEmailPreviewRoute(
       {

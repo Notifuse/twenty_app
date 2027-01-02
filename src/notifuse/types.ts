@@ -154,7 +154,11 @@ export type NotifuseMessageDisplayStatus =
   | 'bounced'
   | 'complained'
   | 'unsubscribed'
-  | 'failed';
+  | 'failed'
+  | NotifuseUnsentStatus;
+
+/** What Notifuse 47 says of an email no provider took. Before 47, an email was sent or failed. */
+export type NotifuseUnsentStatus = 'pending' | 'expired' | 'skipped' | 'cancelled';
 
 export type NotifuseMessageTitleSource =
   | 'message_subject'
@@ -183,16 +187,21 @@ export interface NotifuseRawMessageHistory {
   broadcast_id?: string | null;
   automation_id?: string | null;
   transactional_notification_id?: string | null;
+  /** Given by Notifuse 47, except on the emails of the versions before. */
+  status?: 'sent' | 'failed' | NotifuseUnsentStatus;
   status_info?: string | null;
   channel_options?: {
     subject?: string | null;
     subject_preview?: string | null;
     from_name?: string | null;
+    /** Notifuse 47: the addresses left out of an email that went to the others, its copies. */
+    removed_recipients?: Array<{ address?: string }> | null;
   } | null;
   message_data?: {
     data?: Record<string, unknown> | null;
     metadata?: Record<string, unknown> | null;
   } | null;
+  /** Absent in Notifuse 47 while no provider took the email. */
   sent_at?: string;
   created_at?: string;
   updated_at?: string;
@@ -335,6 +344,10 @@ export interface NotifuseSendTransactionalParams {
 export interface NotifuseSendTransactionalResult {
   messageId: string;
   success: boolean;
+  /** Notifuse 47 answers before the email leaves. Earlier versions answer once it is sent. */
+  queued: boolean;
+  /** Notifuse 47 had already taken this request, and did not send the email. */
+  skipped: boolean;
 }
 
 export type NotifuseGoalType =
@@ -380,6 +393,22 @@ export type NotifuseBroadcastStatus =
   | 'test_completed'
   | 'winner_selected';
 
+/** The statuses of Notifuse 47. `ab_phase` tells where the A/B test of a `sending` one is. */
+export type NotifuseBroadcastStatusV47 =
+  | 'draft'
+  | 'scheduled'
+  | 'sending'
+  | 'paused'
+  | 'completed'
+  | 'cancelled'
+  | 'failed';
+
+export type NotifuseBroadcastAbPhase =
+  | 'none'
+  | 'testing'
+  | 'waiting_winner'
+  | 'sending_winner';
+
 export interface NotifuseBroadcastVariation {
   variation_name?: string;
   template_id?: string;
@@ -394,8 +423,12 @@ export interface NotifuseBroadcast {
   id: string;
   name: string;
   channel_type?: string;
-  status: NotifuseBroadcastStatus;
-  enqueued_count: number;
+  status: NotifuseBroadcastStatus | NotifuseBroadcastStatusV47;
+  ab_phase?: NotifuseBroadcastAbPhase;
+  /** Before Notifuse 47. */
+  enqueued_count?: number;
+  /** Replaces `enqueued_count` in Notifuse 47. */
+  audience_total?: number;
   winning_template?: string | null;
   test_settings?: NotifuseBroadcastTestSettings | null;
   created_at: string;

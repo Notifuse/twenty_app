@@ -417,7 +417,7 @@ describe('send-transactional, lists, and transactional-list routes', () => {
   it('sends transactional email using authorized person email and deterministic externalId', async () => {
     const sendTransactional = vi
       .fn()
-      .mockResolvedValue({ messageId: 'msg-42', success: true });
+      .mockResolvedValue({ messageId: 'msg-42', success: true, queued: true, skipped: false });
     const mockClient = { sendTransactional } as unknown as NotifuseClient;
 
     await expect(
@@ -489,6 +489,8 @@ describe('send-transactional, lists, and transactional-list routes', () => {
     expect(res).toEqual({
       messageId: 'msg-42',
       success: true,
+      queued: true,
+      skipped: false,
       recipientEmail: 'alice@example.com',
     });
   });
@@ -785,7 +787,7 @@ describe('overview route', () => {
           active_count: 150,
         },
       ]),
-      listBroadcasts: vi.fn().mockResolvedValue({
+      listStartedBroadcasts: vi.fn().mockResolvedValue({
         broadcasts: [
           {
             id: 'bc-1',

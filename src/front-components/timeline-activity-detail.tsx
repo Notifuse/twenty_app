@@ -32,6 +32,10 @@ const STATUS_COLOR: Record<NotifuseMessageDisplayStatus, TagColor> = {
   complained: 'red',
   unsubscribed: 'red',
   failed: 'red',
+  pending: 'gray',
+  expired: 'orange',
+  skipped: 'orange',
+  cancelled: 'gray',
 };
 
 const isSafeExternalUrl = (url: string | null): url is string => {
@@ -108,6 +112,14 @@ const TimelineActivityDetail = () => {
         return t('Unsubscribed');
       case 'failed':
         return t('Failed');
+      case 'pending':
+        return t('Pending');
+      case 'expired':
+        return t('Expired');
+      case 'skipped':
+        return t('Skipped');
+      case 'cancelled':
+        return t('Cancelled');
     }
   };
 

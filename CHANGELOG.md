@@ -2,6 +2,12 @@
 
 All notable changes to this application are documented in this file.
 
+## 1.2.1 (2027-01-02)
+
+- Added support for Notifuse 47, which renames the broadcast statuses. Update the app before you upgrade Notifuse: with earlier versions of the app, the Notifuse page no longer loads. Notifuse 46 still works.
+- With Notifuse 47, an email that is pending, expired, skipped, or cancelled shows that status instead of `Sent`, and the Contact Timeline logs an email as sent only once it has left.
+- After you send an email from Twenty, the confirmation says it is queued when Notifuse 47 has not sent it yet.
+
 ## 1.2.0 (2026-12-27)
 
 - Added company sync (`COMPANY_SYNC_ENABLED`, off by default, requires Notifuse 46.0 or later). Twenty Companies are created and updated in Notifuse, and each contact is linked to its company with the job title as its role. When a Person changes company, the link to the previous one is removed; links added in Notifuse stay.

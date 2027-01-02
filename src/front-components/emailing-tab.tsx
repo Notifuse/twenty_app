@@ -74,6 +74,10 @@ const MESSAGE_STATUS_COLOR: Record<NotifuseMessageDisplayStatus, TagColor> = {
   complained: 'red',
   unsubscribed: 'red',
   failed: 'red',
+  pending: 'gray',
+  expired: 'orange',
+  skipped: 'orange',
+  cancelled: 'gray',
 };
 
 const EmailingTab = () => {
@@ -146,6 +150,14 @@ const EmailingTab = () => {
         return t('Unsubscribed');
       case 'failed':
         return t('Failed');
+      case 'pending':
+        return t('Pending');
+      case 'expired':
+        return t('Expired');
+      case 'skipped':
+        return t('Skipped');
+      case 'cancelled':
+        return t('Cancelled');
     }
   };
 

@@ -48,7 +48,7 @@ interface OverviewResponse {
     id: string;
     name: string;
     status: NotifuseBroadcastStatus;
-    sentAt: string;
+    sentAt: string | null;
     sentCount: number;
     openRate: number | null;
     clickRate: number | null;

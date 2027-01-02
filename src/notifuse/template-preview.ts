@@ -18,12 +18,21 @@ export interface ResolvedMessageLanguage {
   language: string | undefined;
 }
 
+/** Notifuse 47 stores the content of an email when it sends it, and nothing before. */
+export const isMessageNeverRendered = (
+  message: NotifuseRawMessageHistory,
+): boolean =>
+  !!message.status &&
+  !message.sent_at &&
+  Object.keys(message.message_data?.data ?? {}).length === 0;
+
 export const isMessageErasedForPreview = (
   message: NotifuseRawMessageHistory,
 ): boolean => {
   if (message.contact_email?.trim().toUpperCase() === REDACTED_CONTACT_EMAIL) {
     return true;
   }
+  if (isMessageNeverRendered(message)) return false;
   const data = message.message_data?.data;
   if (!data || typeof data !== 'object' || Array.isArray(data)) {
     return true;

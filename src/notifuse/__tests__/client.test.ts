@@ -409,7 +409,7 @@ describe('NotifuseClient', () => {
         email: 'A@Acme.com',
         data: { plan: 'pro' },
       }),
-    ).toEqual({ messageId: 'tx-1', success: true });
+    ).toEqual({ messageId: 'tx-1', success: true, queued: false, skipped: false });
 
     expect(
       await client.upsertCustomEvent({
